@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -30,7 +31,8 @@ const (
 type bindUpdateConfig struct {
 	CurrentVersion string
 	APIBase        string
-	ExePath        string
+	ExePath        string // file to replace, symbolic links followed
+	Command        string // path the user ran, for the sudo hint
 	Stdout         io.Writer
 	Client         *http.Client
 }
@@ -77,12 +79,12 @@ func dispatchBindCLI(flags *flag.FlagSet, showVersion, doUpdate bool) (bool, err
 }
 
 func runBindUpdate() error {
-	self, err := os.Executable()
+	command, self, err := installPaths(os.Args[0])
 	if err != nil {
-		return fmt.Errorf("update executable path: %w", err)
+		return err
 	}
-	if resolved, err := filepath.EvalSymlinks(self); err == nil {
-		self = resolved
+	if err := checkInstallDirWritable(filepath.Dir(self), command); err != nil {
+		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -96,6 +98,7 @@ func runBindUpdate() error {
 		CurrentVersion: version,
 		APIBase:        bindDefaultGitHubAPI,
 		ExePath:        self,
+		Command:        command,
 		Stdout:         os.Stdout,
 		Client:         &http.Client{Timeout: 60 * time.Second},
 	})
@@ -128,6 +131,9 @@ func runBindSelfUpdate(ctx context.Context, cfg bindUpdateConfig) error {
 	}
 	if cfg.Client == nil {
 		cfg.Client = &http.Client{Timeout: 60 * time.Second}
+	}
+	if err := checkInstallDirWritable(filepath.Dir(cfg.ExePath), cmp.Or(cfg.Command, cfg.ExePath)); err != nil {
+		return err
 	}
 	rel, err := fetchBindLatestRelease(ctx, cfg)
 	if err != nil {
