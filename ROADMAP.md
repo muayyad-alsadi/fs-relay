@@ -3,6 +3,8 @@
 ## Coming Next
 
 - macOS through FSKit, for Macs where a kernel extension is not wanted. Gate: a stable go-fuse v3, whose FSKit mount reports `ENOSYS` for cache notifications today, and the Mac notify result from check 4 of the macOS smoke list, which has not been run yet. Until then the 1 s attribute and entry timeout bounds how stale a Mac mount can be.
+- `fs-relay` on macOS. A user-space process on a local directory, so it fits the rootless rule: no macFUSE, no kernel extension, no sudo. The work is the Darwin port of `internal/local`; the list of what fails to build, and the APFS, TCC and `fsync` notes, are under "macOS: Server" below.
+- Zero-copy on macOS, in two halves under "macOS: Zero-copy on the mount" and "macOS: Zero-copy on the server". The server half fits now: `sendfile(2)` is a user-space call. The mount half waits on macFUSE's new channel API, which is FSKit-only and C-only today. Kernel socket APIs (`sock_receivembuf`, `sock_sendmbuf`) need a kernel extension, so they stay out; see "Tried and dismissed".
 - an HTTP interface so that we can run [duckdb httpfs core extension](https://duckdb.org/docs/2.0/core_extensions/httpfs/https) `SELECT max(column_a) FROM 'https://domain.tld/file.parquet';`
   - support range queries
   - use bearer token
@@ -139,6 +141,14 @@ The read that remains is one copy, from the socket into the buffer handed back w
 
 `iosize`, which the Darwin mount helper already sets from `MaxWrite`, is the size the kernel asks for in one read. macOS readahead is weaker than Linux, so the mount's own readahead and the existing small-file prefetch carry more of the sequential read than they do on Linux. Large reads on a Mac use the buffer path. Raw writes work as on Linux.
 
+macFUSE 5.3.0 (2026-06-08, [release notes](https://macfuse.github.io/2026/06/08/macfuse-5.3.0.html)) added zero-copy reads and writes, with conditions:
+
+- Only on the FSKit backend. The notes tie the two new `FUSE_INIT` flags, `FUSE_DARWIN_REPLY_BUF` and `FUSE_DARWIN_PAYLOAD_BUF`, to FSKit. The kernel extension, which this mount uses, is not named.
+- Only through `MFMount.framework`, a C API for the new channel between macFUSE and the file system process. The notes say parts of it may still change. libfuse 2 and 3 gained support for it. go-fuse speaks the device protocol in Go and has no binding to that framework.
+- The copy it removes is between macFUSE and the file system process. The copy from the network socket into the reply buffer stays.
+
+What it would take: cgo and a link to `MFMount.framework`, or a Go implementation of the channel once Apple and macFUSE stabilize it, plus a switch to the FSKit backend. FSKit has no cache notification and no per-file `fsync` callback today (see the bridge table above). It fits the rootless rule, because FSKit needs no kernel extension, but it costs the pure-Go, cgo-off build. Gate: a stable channel API, a go-fuse or Go binding for it, and a Mac measurement that shows the saved copy matters next to the network.
+
 ### macOS: Server (`fs-relay`)
 
 `fs-relay` is a user-space process on a local directory. It mounts nothing, so it needs none of macFUSE, FUSE-T, or FSKit.
@@ -179,6 +189,15 @@ If the header is a separate write ahead of `sendfile`, Darwin's coalesce flag is
 
 `copy_file_range(2)` has no range-shaped counterpart. `clonefile(2)` and `fclonefileat(2)`, since 10.12, make an APFS clone of a whole file at a new path on the same volume. The destination must not exist, and a cross-volume clone returns `EXDEV`. `copyfilerange` writes a byte count into an existing handle at `offset_out`. `copyfile(3)` with `COPYFILE_CLONE` is that same whole-file clone, and otherwise copies in user space. A Darwin server copies the range.
 
+Kernel socket APIs. Inside the macOS kernel, network data lives in `mbuf` chains. `sock_receivembuf()` and `sock_sendmbuf()` receive and send those chains, socket callbacks report events, and the `mbuf_*` calls edit them. All of them are kernel programming interfaces: only a kernel extension can call them. Apple lists the socket KPIs as deprecated since macOS 10.15 and points to NetworkExtension instead ([Apple, kernel extensions](https://developer.apple.com/tw/support/kernel-extensions/)). A kernel extension needs root to install, a user approval, and Reduced Security on Apple silicon. That breaks the rootless rule, so this path stays out; see "Tried and dismissed". (Apple forum thread [782023](https://developer.apple.com/forums/thread/782023) is about reading kernel backtraces; it names `sock_upcall` and `sock_socket` in passing and is not a reference for zero-copy.)
+
+Socket-to-socket splicing. OpenBSD has it in user space: `setsockopt(src, SOL_SOCKET, SO_SPLICE, &dst, sizeof(dst))` makes the kernel move every byte from one TCP socket to another, with no root. macOS and Linux have no such option. On Linux the same move is two `splice(2)` calls through a pipe. It matters to a socket-to-socket relay, which this server is not: the server moves file to socket and socket to file. It would matter to `fs-relay-router` under Coming Next, which forwards connections like a reverse proxy. A general `SO_RELAY` option, as below, exists on no system today. Adding one is a kernel change, outside what this project can ship.
+
+```c
+setsockopt(source_fd, SOL_SOCKET, SO_RELAY,
+           &destination_fd, sizeof(destination_fd));
+```
+
 ### macOS client run
 
 Recorded 2026-12-09.
@@ -209,6 +228,7 @@ MessagePack was the wire, and it was replaced by FlatBuffers. A JSON body that c
 - WAL for M3: it needs shared memory between processes, which the mount does not provide.
 - A generic `batch` method, including one with `$id.field` references. The mount already knows the inodes a listing will read, and one batch response would wait on its slowest call. `reads` and `readdirs` are the narrow forms that match a listing.
 - Hardlinks, xattrs, ACLs, devices, FUSE 2, Windows, accounts, TLS.
+- A macOS kernel extension for zero-copy sockets (`sock_receivembuf`, `sock_sendmbuf`, `mbuf` chains). It needs root to install, a user approval, and Reduced Security on Apple silicon, and Apple deprecated these KPIs in 10.15. fs-relay stays rootless. `sendfile(2)` is the user-space read half on a Mac server.
 - `tee`: nothing fans file bytes out to more than one reader.
 - `vmsplice`: the Go garbage collector may reuse gifted pages, and the FUSE device copies them anyway.
 - `MSG_ZEROCOPY`: go-fuse reuses its request buffer when the handler returns.
