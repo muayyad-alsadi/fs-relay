@@ -36,3 +36,49 @@ jobs:
 
       - name: Race
         run: just race
+
+  darwin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: extractions/setup-just@v3
+
+      - name: Vet Darwin client
+        run: just check-darwin
+
+      - name: Build Darwin slices
+        run: just darwin-slices
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: darwin-slices
+          path: dist/darwin-*
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-15
+    needs: darwin
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: extractions/setup-just@v3
+
+      - name: Test client
+        run: just test-client
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: darwin-slices
+          path: dist/
+
+      - name: Universal zip
+        run: just macos-zip

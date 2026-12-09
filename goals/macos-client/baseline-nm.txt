@@ -1,0 +1,11 @@
+# baseline at 1bbf67e
+ABSENT main.route
+ABSENT main.spliceCeiling
+1381 main.(*handle).Read
+645 main.(*handle).readPipe
+443 main.(*handle).readBuf
+875 main.(*node).Lookup
+730 main.(*dirHandle).Lookup
+583 main.(*node).Statfs
+783 fs-relay/internal/client.spliceMove
+ABSENT fs-relay/internal/client.(*Raw).ReadToPipe

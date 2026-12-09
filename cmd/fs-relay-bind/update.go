@@ -2,7 +2,9 @@ package main
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -16,7 +18,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 )
@@ -30,7 +31,8 @@ const (
 type bindUpdateConfig struct {
 	CurrentVersion string
 	APIBase        string
-	ExePath        string
+	ExePath        string // file to replace, symbolic links followed
+	Command        string // path the user ran, for the sudo hint
 	Stdout         io.Writer
 	Client         *http.Client
 }
@@ -77,12 +79,12 @@ func dispatchBindCLI(flags *flag.FlagSet, showVersion, doUpdate bool) (bool, err
 }
 
 func runBindUpdate() error {
-	self, err := os.Executable()
+	command, self, err := installPaths(os.Args[0])
 	if err != nil {
-		return fmt.Errorf("update executable path: %w", err)
+		return err
 	}
-	if resolved, err := filepath.EvalSymlinks(self); err == nil {
-		self = resolved
+	if err := checkInstallDirWritable(filepath.Dir(self), command); err != nil {
+		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -96,6 +98,7 @@ func runBindUpdate() error {
 		CurrentVersion: version,
 		APIBase:        bindDefaultGitHubAPI,
 		ExePath:        self,
+		Command:        command,
 		Stdout:         os.Stdout,
 		Client:         &http.Client{Timeout: 60 * time.Second},
 	})
@@ -129,6 +132,9 @@ func runBindSelfUpdate(ctx context.Context, cfg bindUpdateConfig) error {
 	if cfg.Client == nil {
 		cfg.Client = &http.Client{Timeout: 60 * time.Second}
 	}
+	if err := checkInstallDirWritable(filepath.Dir(cfg.ExePath), cmp.Or(cfg.Command, cfg.ExePath)); err != nil {
+		return err
+	}
 	rel, err := fetchBindLatestRelease(ctx, cfg)
 	if err != nil {
 		return err
@@ -137,16 +143,15 @@ func runBindSelfUpdate(ctx context.Context, cfg bindUpdateConfig) error {
 		fmt.Fprintf(cfg.Stdout, "fs-relay-bind %s is already up to date\n", rel.TagName)
 		return nil
 	}
-	assetName := fmt.Sprintf("fs-relay-%s-%s.tar.gz", runtime.GOOS, runtime.GOARCH)
-	assetURL, wantSum, err := resolveBindAssetChecksum(ctx, cfg, rel, assetName)
+	assetURL, wantSum, err := resolveBindAssetChecksum(ctx, cfg, rel, bindAssetName())
 	if err != nil {
 		return err
 	}
-	tarBytes, err := fetchVerifiedBindArchive(ctx, cfg, assetURL, wantSum)
+	archive, err := fetchVerifiedBindArchive(ctx, cfg, assetURL, wantSum)
 	if err != nil {
 		return err
 	}
-	binBytes, err := extractBindBinary(tarBytes)
+	binBytes, err := extractBindArchive(archive)
 	if err != nil {
 		return err
 	}
@@ -285,6 +290,60 @@ func extractBindBinary(tarGz []byte) ([]byte, error) {
 		return b, nil
 	}
 	return nil, errors.New("update archive: missing fs-relay-bind binary")
+}
+
+// extractBindBinaryZip returns the fs-relay-bind entry of a zip archive. Any
+// other entry whose name has a slash or ".." fails the whole archive; other
+// names are ignored.
+func extractBindBinaryZip(zipBytes []byte) ([]byte, error) {
+	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
+	if err != nil {
+		return nil, fmt.Errorf("update archive: %w", err)
+	}
+	entry, err := findBindZipEntry(zr.File)
+	if err != nil {
+		return nil, err
+	}
+	return readBindZipEntry(entry)
+}
+
+func findBindZipEntry(files []*zip.File) (*zip.File, error) {
+	var found *zip.File
+	for _, f := range files {
+		if f.Name == "fs-relay-bind" {
+			found = f
+			continue
+		}
+		if strings.Contains(f.Name, "/") || strings.Contains(f.Name, "..") {
+			return nil, fmt.Errorf("update archive: unsafe entry %q", f.Name)
+		}
+	}
+	if found == nil {
+		return nil, errors.New("update archive: missing fs-relay-bind binary")
+	}
+	if !found.Mode().IsRegular() {
+		return nil, errors.New("update archive: fs-relay-bind is not a regular file")
+	}
+	if found.UncompressedSize64 == 0 || found.UncompressedSize64 > bindUpdateMaxBytes {
+		return nil, errors.New("update archive: invalid fs-relay-bind entry")
+	}
+	return found, nil
+}
+
+func readBindZipEntry(f *zip.File) ([]byte, error) {
+	rc, err := f.Open()
+	if err != nil {
+		return nil, fmt.Errorf("update archive fs-relay-bind: %w", err)
+	}
+	defer rc.Close()
+	b, err := io.ReadAll(io.LimitReader(rc, bindUpdateMaxBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("update archive fs-relay-bind: %w", err)
+	}
+	if len(b) > bindUpdateMaxBytes {
+		return nil, errors.New("update archive: fs-relay-bind too large")
+	}
+	return b, nil
 }
 
 func swapBindBinary(target string, content []byte) error {

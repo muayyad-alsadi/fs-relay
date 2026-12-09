@@ -37,22 +37,70 @@ func joinRel(parent, name string) (string, error) {
 	return parent + "/" + name, nil
 }
 
-func (t *Tree) abs(ns, rel string) (string, error) {
-	if strings.HasPrefix(rel, "/") || rel == ".." || strings.HasPrefix(rel, "../") || strings.Contains(rel, "/../") || strings.HasSuffix(rel, "/..") {
-		return "", syscall.EINVAL
-	}
+// nsDir is the namespace directory. It refuses a namespace that is a file.
+func (t *Tree) nsDir(ns string) (string, error) {
 	dir := filepath.Join(t.root, ns)
 	if info, err := os.Lstat(dir); err == nil && !info.IsDir() {
 		return "", syscall.ENOTDIR
 	}
+	return dir, nil
+}
+
+// under joins rel below dir and refuses a rel that is absolute or climbs out.
+// It is the one place a relative path becomes a filesystem path; abs and the
+// resolve walker both go through it.
+func under(dir, rel string) (string, error) {
+	if strings.HasPrefix(rel, "/") || rel == ".." || strings.HasPrefix(rel, "../") || strings.Contains(rel, "/../") || strings.HasSuffix(rel, "/..") {
+		return "", syscall.EINVAL
+	}
 	if rel == "" {
 		return dir, nil
+	}
+	if plain(rel) {
+		return dir + "/" + rel, nil
 	}
 	full := filepath.Join(dir, filepath.FromSlash(rel))
 	if !inside(dir, full) {
 		return "", syscall.EINVAL
 	}
-	if parentDir := filepath.Dir(full); parentDir != dir {
+	return full, nil
+}
+
+// plain reports whether rel has only real names: no empty, dot, or dot-dot
+// component. Such a path joins below dir by concatenation, so it needs no
+// Clean and cannot leave dir.
+func plain(rel string) bool {
+	for rest := rel; ; {
+		name, more, found := strings.Cut(rest, "/")
+		if oneName(name) != nil {
+			return false
+		}
+		if !found {
+			return true
+		}
+		rest = more
+	}
+}
+
+// realNS is the namespace directory with symlinks resolved.
+func (t *Tree) realNS(ns string) (string, error) {
+	dir, err := t.nsDir(ns)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(dir)
+}
+
+func (t *Tree) abs(ns, rel string) (string, error) {
+	dir, err := t.nsDir(ns)
+	if err != nil {
+		return "", err
+	}
+	full, err := under(dir, rel)
+	if err != nil {
+		return "", err
+	}
+	if parentDir := filepath.Dir(full); full != dir && parentDir != dir {
 		realDir, err := filepath.EvalSymlinks(dir)
 		if err != nil {
 			return "", err

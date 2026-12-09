@@ -72,6 +72,8 @@ table FbParams {
   owner:ulong;
   pid:uint;
   lock:uint;
+  paths:[string];
+  with_parents:bool;
 }
 
 table FbLock {
@@ -92,6 +94,9 @@ table FbResult {
   blobs:[FbBlob];
   listings:[FbListing];
   lock:FbLock;
+  paths:[string];
+  inodes:[ulong];
+  not_found:[string];
 }
 
 table FbFailure {

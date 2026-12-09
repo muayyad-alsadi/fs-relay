@@ -66,7 +66,7 @@ func TestWaitMount(t *testing.T) {
 		sigc <- syscall.SIGINT
 		var detached string
 		err := waitMount("/tmp/mnt", srv, func(m string) error { detached = m; return nil }, sigc, time.Second)
-		if err == nil || !strings.Contains(err.Error(), "mount /tmp/mnt is busy; close open files or run fusermount3 -uz /tmp/mnt") {
+		if err == nil || !strings.Contains(err.Error(), "mount /tmp/mnt is busy; close open files or run "+unmountHint+" /tmp/mnt") {
 			t.Fatalf("waitMount error = %v, want busy message", err)
 		}
 		if detached != "/tmp/mnt" {

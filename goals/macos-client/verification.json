@@ -1,0 +1,273 @@
+{
+  "version": "sila/verification/v2",
+  "goal_slug": "macos-client",
+  "level": "L3",
+  "outcome": "passed",
+  "method": "audit",
+  "spec_hash": "701d47bda8ce4f2b812470d6011a3b268bb2ccb11fb5c8e119cf4f0f033cd590",
+  "subject": {
+    "algorithm": "sha256",
+    "hash": "5e0f91081908d43dabf5589520e8277b0f2359c4334fdc07ba5cc499e7a7f1a2",
+    "paths": [
+      {
+        "path": ".github/workflows/ci.yml",
+        "kind": "file",
+        "hash": "d48167dba8e716f1715e68a5051d7ba18dec66b23452098b22d232f71f9d50eb"
+      },
+      {
+        "path": ".github/workflows/release.yml",
+        "kind": "file",
+        "hash": "453cf34c82831cf39d4966655279baccf4863ad1b86818ecac4e860c44b8472f"
+      },
+      {
+        "path": ".ripwire_quality_acks",
+        "kind": "file",
+        "hash": "46c6675bbec789ce252f1288d7a5ab28d601db4894e2be46052532832a248838"
+      },
+      {
+        "path": "ROADMAP.md",
+        "kind": "file",
+        "hash": "bc5462171011b19d6017893d71e7189f0b043965a8ba02f45ff864c50b064cc2"
+      },
+      {
+        "path": "SPEC.md",
+        "kind": "file",
+        "hash": "e974b89fa083b0605efc706c55a05519f930d161b322eb6e6f84bbfe731453f7"
+      },
+      {
+        "path": "cmd/fs-relay-bind/bench_test.go",
+        "kind": "file",
+        "hash": "7af9085eeff56f3278908535eba482478cb6ad2bac07a6df38e08f0bdeb1894f"
+      },
+      {
+        "path": "cmd/fs-relay-bind/cli.go",
+        "kind": "file",
+        "hash": "007b87c68af78fee9f7a0af02cd83f4d67308cdb0548fe8c5b29b33019e780fd"
+      },
+      {
+        "path": "cmd/fs-relay-bind/deps_test.go",
+        "kind": "file",
+        "hash": "355695f04ebb8b96f73d4bf6f476772d5add0fe08e36a1a9952d6a60aaa08af5"
+      },
+      {
+        "path": "cmd/fs-relay-bind/macfuse.go",
+        "kind": "file",
+        "hash": "c6712699a20f5b7992f073dd4284ef39855b9deebd2db8e014d89a401294cd86"
+      },
+      {
+        "path": "cmd/fs-relay-bind/macfuse_test.go",
+        "kind": "file",
+        "hash": "b1143948a5943f7643184d7b83a4c673bbc905b1539933288ce68ff7800a391e"
+      },
+      {
+        "path": "cmd/fs-relay-bind/main.go",
+        "kind": "file",
+        "hash": "23cd9a4ec1ee5bd240cdb9d142b5b840f779873e79f0abe94a40dab5ccf204a4"
+      },
+      {
+        "path": "cmd/fs-relay-bind/mount_darwin.go",
+        "kind": "file",
+        "hash": "018e7742b636d41792c58870f627c62f0cfc33a910b641882cc3701c0a7d3079"
+      },
+      {
+        "path": "cmd/fs-relay-bind/mount_linux.go",
+        "kind": "file",
+        "hash": "91bd5a99aa59a9f019f97c31313a9eb090b1de0e404330f9fa6969bce59f3ccd"
+      },
+      {
+        "path": "cmd/fs-relay-bind/mount_linux_test.go",
+        "kind": "file",
+        "hash": "eff75a7273d509a08a346eac3bb2614d42152361a00fb99d87e6768edf75ee6f"
+      },
+      {
+        "path": "cmd/fs-relay-bind/node.go",
+        "kind": "file",
+        "hash": "6395c98eee7f8bd6f1d337a258ba0e484a425efdaea1e5ba0802aa0949526224"
+      },
+      {
+        "path": "cmd/fs-relay-bind/route.go",
+        "kind": "file",
+        "hash": "5f743711f394bcbb4c3f653341bc987572901176910f7ffe8ca278291ebf5d8f"
+      },
+      {
+        "path": "cmd/fs-relay-bind/route_darwin.go",
+        "kind": "file",
+        "hash": "240eb694b1f94203b07d9384ec449a82f03c01101f9e28c7081767113123c1ec"
+      },
+      {
+        "path": "cmd/fs-relay-bind/route_linux.go",
+        "kind": "file",
+        "hash": "93d1dbb602d635de69ad46958b1252c413a641c54650995fd9d053e8ebfbf39e"
+      },
+      {
+        "path": "cmd/fs-relay-bind/route_test.go",
+        "kind": "file",
+        "hash": "9c0bf6de771705105022bd18da16cc724adee5f06e43e61fa8727d67dcaa0440"
+      },
+      {
+        "path": "cmd/fs-relay-bind/statfs_darwin.go",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "cmd/fs-relay-bind/statfs_linux.go",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "cmd/fs-relay-bind/statfs_test.go",
+        "kind": "file",
+        "hash": "8cf1d3346e97f814e86146652094228e3d4da61868633481639ff96f8d33d967"
+      },
+      {
+        "path": "cmd/fs-relay-bind/unmount_darwin.go",
+        "kind": "file",
+        "hash": "dac5c7310b5c3cef255a0959acf5c2529dbb4c7ff7aca37d26974fbd6a6c471b"
+      },
+      {
+        "path": "cmd/fs-relay-bind/unmount_linux.go",
+        "kind": "file",
+        "hash": "e906a709a0313e84c6e3a4ae9beb118837b73a758029b573f60c283804ec1d33"
+      },
+      {
+        "path": "cmd/fs-relay-bind/update.go",
+        "kind": "file",
+        "hash": "a3e0463e67e95e639883af89cda32b46237602e7976e46baaf049b9cbfacc27b"
+      },
+      {
+        "path": "cmd/fs-relay-bind/update_darwin.go",
+        "kind": "file",
+        "hash": "c5d9991dbe80f4c9c4be074c68914ba73f91d103e48db7d2de95d8b98be0ee5b"
+      },
+      {
+        "path": "cmd/fs-relay-bind/update_linux.go",
+        "kind": "file",
+        "hash": "d7572b2d49fd3160b3514f98208307a8a741b24c946128e0275690d47ce1b0ea"
+      },
+      {
+        "path": "cmd/fs-relay-bind/update_linux_test.go",
+        "kind": "file",
+        "hash": "cd30308d424fa74ca0f9a84e7a00b93d36ee7335b413326b65e874719227d92e"
+      },
+      {
+        "path": "cmd/fs-relay-bind/update_test.go",
+        "kind": "file",
+        "hash": "f1b59102d6b2e473cdea09e539d00e8081bba4c0a5c1cb7eef563238c90b3233"
+      },
+      {
+        "path": "docs/howto-macos.md",
+        "kind": "file",
+        "hash": "814246750e243efc3f12e4866a45f6823afcaed804e9c2e13e2aadf7cddff715"
+      },
+      {
+        "path": "go.mod",
+        "kind": "file",
+        "hash": "ec75fb5a26908b423a649d514ea7674daa4e6e6ab1d92d51b27d2a145f2d3d47"
+      },
+      {
+        "path": "go.sum",
+        "kind": "file",
+        "hash": "22f46fc43dfdf65a599cc8bb6e67c2ff8553eba4a7aa31f1b73725f5ef12df21"
+      },
+      {
+        "path": "go.work",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "go.work.sum",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "internal/client/raw.go",
+        "kind": "file",
+        "hash": "8eec178d3572ba4808e104dba00f148ba4f927142125b237a6f57ac53e32b0d7"
+      },
+      {
+        "path": "internal/client/raw_darwin.go",
+        "kind": "file",
+        "hash": "c22ca1fdce350a298e0d62de51b2b6c385056a9de3f83ee3849f18916183886b"
+      },
+      {
+        "path": "internal/client/raw_linux.go",
+        "kind": "file",
+        "hash": "8657ad4f8ae0d02a1056c920ae0a37c7db349f9e8b73b1001ea343e07c624154"
+      },
+      {
+        "path": "internal/local/bench_test.go",
+        "kind": "file",
+        "hash": "9e80306bc13d6c638ae747f77c0f486bcf6c0b58a3eda2a53e6e42a3af9edc54"
+      },
+      {
+        "path": "internal/local/call.go",
+        "kind": "file",
+        "hash": "d1a486e7b9d98d998ad815f27c9c40687b2673c0d12518fa20fe7aeb3e1e1422"
+      },
+      {
+        "path": "internal/local/local_test.go",
+        "kind": "file",
+        "hash": "a396f7551802c866e3d7d517c61a8767202f16ec51b5d072637062723e0d6014"
+      },
+      {
+        "path": "internal/local/lock_test.go",
+        "kind": "file",
+        "hash": "23ff1f8959ad810a6423e57c8e6a274a8f788eb3ae9f552af956e7581c09fc73"
+      },
+      {
+        "path": "internal/local/resolve.go",
+        "kind": "file",
+        "hash": "633730a604c5fd51d7e53f5c90c69e26ef89f7ca3825c5ab82b8a719440e732c"
+      },
+      {
+        "path": "internal/local/resolve_test.go",
+        "kind": "file",
+        "hash": "de2228b4df74127affd2017870cb2179eee006c33d939fd30234c21fb18bc98c"
+      },
+      {
+        "path": "internal/wire/bench_test.go",
+        "kind": "file",
+        "hash": "4bbf421cc04532bddec981206f78da6ebdfde59895712a4700266a5de764082d"
+      },
+      {
+        "path": "internal/wire/fb.go",
+        "kind": "file",
+        "hash": "8465590dc22670fe8b7922204c6cb531d38dddda796f48b0001c090c34284b23"
+      },
+      {
+        "path": "internal/wire/fsrelay.fbs",
+        "kind": "file",
+        "hash": "cfec24f34cbdce74199fcc4c8b6f572b1bfffa613da3b8801d62c923814cc657"
+      },
+      {
+        "path": "internal/wire/fsrelay_generated.go",
+        "kind": "file",
+        "hash": "a59081b16747afc652d8661e8df6f365cfde2b36c1da642088079cd35951f05a"
+      },
+      {
+        "path": "internal/wire/wire.go",
+        "kind": "file",
+        "hash": "1157a7d0903ff775c2723f9d88d48df9a7d8fd70caf70acd92dca084ae152d1d"
+      },
+      {
+        "path": "internal/wire/wire_test.go",
+        "kind": "file",
+        "hash": "eb7d9e2164225d8266c674fc0bbdf4cc9f978bb72730eb34192ff9dd9e666752"
+      },
+      {
+        "path": "justfile",
+        "kind": "file",
+        "hash": "76fee36a8eadd93cc4bf2dfa8ae025a01525b65ed6f440ec10ec91cdbb462931"
+      }
+    ]
+  },
+  "environment": {
+    "go_version": "go1.27.4",
+    "os": "linux",
+    "arch": "amd64",
+    "sila_version": "v1.2.2",
+    "bwrap": "bubblewrap 0.13.1"
+  },
+  "previous": "c294b9e3581e0c9baac3d10e021352cf1b0555b57951ebc6722b937689991bed",
+  "verified_at": "2026-12-09T11:51:30Z"
+}

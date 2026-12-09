@@ -105,6 +105,9 @@ func run() error {
 		open = openHTTP
 		mode = "HTTP POST"
 	}
+	if err := preflight(); err != nil {
+		return err
+	}
 	c, events, stop, err := open(base, *ns, tk)
 	if err != nil {
 		return err
@@ -114,12 +117,13 @@ func run() error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go k.loop(ctx, events)
-	root := &node{c: c, k: k, ino: 1}
+	root := newRoot(c, k)
 	defer attachRaw(root, base, *ns, tk, *useRaw)()
-	server, err := fs.Mount(flags.Arg(0), root, mountOptions(*allowOther, *debug))
+	server, err := fs.Mount(flags.Arg(0), root, mountOptions(*allowOther, *debug, *ns))
 	if err != nil {
-		return fmt.Errorf("mount: %w", err)
+		return mountError(err)
 	}
+	afterMount(server)
 	log.Printf("fs-relay-bind: mounted on %s, namespace %s, %s, %s", flags.Arg(0), *ns, mode, base)
 	sigc := make(chan os.Signal, 2)
 	signal.Notify(sigc, syscall.SIGINT, syscall.SIGTERM)
@@ -145,7 +149,7 @@ func attachRaw(root *node, url, ns, token string, on bool) func() {
 	return func() { _ = raw.Close() }
 }
 
-func mountOptions(allowOther, debug bool) *fs.Options {
+func mountOptions(allowOther, debug bool, ns string) *fs.Options {
 	attr := time.Second
 	neg := 500 * time.Millisecond
 	opts := &fs.Options{
@@ -163,6 +167,7 @@ func mountOptions(allowOther, debug bool) *fs.Options {
 	opts.EnableLocks = true
 	opts.MaxWrite = wire.MaxWrite
 	opts.RootStableAttr = &fs.StableAttr{Ino: 1, Mode: syscall.S_IFDIR}
+	platformOptions(opts, ns)
 	return opts
 }
 

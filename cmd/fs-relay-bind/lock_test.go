@@ -75,3 +75,29 @@ func TestToErrnoCancelIsEINTR(t *testing.T) {
 		t.Fatalf("deadline: %v", got)
 	}
 }
+
+func TestLockTypeRoundTrip(t *testing.T) {
+	tests := []struct {
+		name string
+		typ  uint32
+		wire uint32
+	}{
+		{"read", syscall.F_RDLCK, wire.LockRead},
+		{"write", syscall.F_WRLCK, wire.LockWrite},
+		{"unlock", syscall.F_UNLCK, wire.LockUnlock},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, errno := lockToWire(tt.typ)
+			if errno != 0 || got != tt.wire {
+				t.Fatalf("lockToWire(%d) = %d, %v; want %d", tt.typ, got, errno, tt.wire)
+			}
+			if back := lockFromWire(got); back != tt.typ {
+				t.Fatalf("lockFromWire(%d) = %d; want %d", got, back, tt.typ)
+			}
+		})
+	}
+	if _, errno := lockToWire(99); errno != syscall.EINVAL {
+		t.Fatalf("lockToWire(99) errno = %v; want EINVAL", errno)
+	}
+}

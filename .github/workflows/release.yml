@@ -8,7 +8,7 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  linux:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -19,12 +19,63 @@ jobs:
 
       - uses: extractions/setup-just@v3
 
-      - name: Build
+      - name: Build Linux tarballs
         run: just release
+
+      - name: Build Darwin slices
+        run: just darwin-slices
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: |
+            dist/fs-relay-linux-*.tar.gz
+            dist/darwin-*
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-15
+    needs: linux
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: extractions/setup-just@v3
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-linux
+          path: dist/
+
+      - name: Universal zip
+        run: just macos-zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: dist/fs-relay-macos-universal.zip
+          if-no-files-found: error
+
+  publish:
+    runs-on: ubuntu-latest
+    needs: [linux, macos]
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: extractions/setup-just@v3
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist/
+          merge-multiple: true
+
+      - name: Checksums
+        run: just checksums
 
       - uses: softprops/action-gh-release@v2
         with:
           files: |
             dist/*.tar.gz
+            dist/*.zip
             dist/checksums.txt
           generate_release_notes: true

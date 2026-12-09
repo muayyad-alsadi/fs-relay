@@ -27,6 +27,10 @@ type fakeCaller struct {
 	before func(method string, p wire.Params)
 }
 
+// wireEAGAIN is EAGAIN as the wire carries it: the Linux number. On macOS
+// syscall.EAGAIN is 35, which the wire reads as EDEADLK.
+const wireEAGAIN = 11
+
 // Call records the request and returns a canned response or error.
 func (f *fakeCaller) Call(ctx context.Context, method string, p wire.Params) (wire.Result, error) {
 	f.mu.Lock()
@@ -38,7 +42,7 @@ func (f *fakeCaller) Call(ctx context.Context, method string, p wire.Params) (wi
 		before(method, p)
 	}
 	if deny {
-		return wire.Result{}, &wire.Error{Code: uint32(syscall.EAGAIN)}
+		return wire.Result{}, &wire.Error{Code: wireEAGAIN}
 	}
 	switch method {
 	case wire.Write:

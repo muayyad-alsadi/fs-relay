@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -73,9 +74,14 @@ func dispatchCLI(args []string) (bool, error) {
 		runCachedCheck()
 		return true, nil
 	}
+	cfg := defaultUpdateConfig()
+	cfg.Command, cfg.ExePath, err = installPaths(os.Args[0])
+	if err != nil {
+		return true, err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	return true, runSelfUpdate(ctx, defaultUpdateConfig())
+	return true, runSelfUpdate(ctx, cfg)
 }
 
 func startBackgroundCheck(args []string) <-chan struct{} {
@@ -109,7 +115,8 @@ type updateConfig struct {
 	CurrentVersion string
 	APIBase        string
 	CacheFile      string
-	ExePath        string
+	ExePath        string // file to replace, symbolic links followed
+	Command        string // path the user ran, for the sudo hint
 	GOOS           string
 	GOARCH         string
 	Client         *http.Client
@@ -147,12 +154,10 @@ func defaultUpdateConfig() updateConfig {
 	if cacheRoot, err := os.UserCacheDir(); err == nil && cacheRoot != "" {
 		cacheFile = filepath.Join(cacheRoot, "fs-relay", "update_check.json")
 	}
-	exe, _ := os.Executable()
 	return updateConfig{
 		CurrentVersion: buildVersion(),
 		APIBase:        defaultGitHubAPIBase,
 		CacheFile:      cacheFile,
-		ExePath:        exe,
 		GOOS:           runtime.GOOS,
 		GOARCH:         runtime.GOARCH,
 		Client:         &http.Client{Timeout: 60 * time.Second},
@@ -438,6 +443,9 @@ func runSelfUpdate(ctx context.Context, cfg updateConfig) error {
 	cfg = cfg.withDefaults()
 	if cfg.ExePath == "" {
 		return errors.New("update: executable path unknown")
+	}
+	if err := checkInstallDirWritable(filepath.Dir(cfg.ExePath), cmp.Or(cfg.Command, cfg.ExePath)); err != nil {
+		return err
 	}
 	rel, err := fetchLatestRelease(ctx, cfg)
 	if err != nil {

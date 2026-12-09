@@ -12,15 +12,24 @@ Write the README, the welcome page, flags, and errors that way. Say what fs-rela
 
 The README section on earlier designs is the exception. It speaks to developers, and its job is to stop a retry: say what was already measured and that it stays out. The run that produced a published number is recorded in `ROADMAP.md`, not in the README.
 
+## Agent Language
+
+Agent must write in ASD-STE100 Simplified Technical English. Use short sentences.
+Agent must write for readers who use English as a second language.
+Agent must write clearly, as one human talking to another human.
+
 ## Commands
 
+The `justfile` is the one workflow for people, agents, and CI. Run housekeeping through `just`, not `go`, `gofmt`, or `flatc` by hand. If no recipe covers a task, add one first.
+
 ```bash
-gofmt -l .   # must print nothing
-go vet ./...
-go test ./...
-go build -o fs-relay ./cmd/fs-relay
-go build -o fs-relay-bind ./cmd/fs-relay-bind
+just flatc
+just fmt
+just check
+just build
 ```
+
+For the full list, run `just` without arguments.
 
 ## Errors
 
@@ -71,12 +80,11 @@ go build -o fs-relay-bind ./cmd/fs-relay-bind
 
 Standard library first. Expected: `go-fuse`, `github.com/google/flatbuffers`, and `golang.org/x/sys/unix` for the syscalls the standard library does not wrap. UUIDv7 is a small local function. Ask before adding another.
 
-`internal/wire/fsrelay_generated.go` is generated. Regenerate it with `flatc --go --gen-onefile --go-namespace wire -o internal/wire internal/wire/fsrelay.fbs`. Do not hand-edit it.
+`internal/wire/fsrelay_generated.go` is generated. Regenerate it with `just flatc`. Do not hand-edit it.
 
 ## Done means
 
-- `gofmt -l .` is empty; `go vet ./...` and `go test ./...` are clean.
-- `go test -race ./...` is clean. CI runs it in its own job.
+- `just verify` passes: gofmt, vet, tests, the race detector, and the macOS client vet. CI runs the same recipes in separate jobs.
 - New exported identifiers have doc comments; a new operation has a `local` test and a golden case in `wire`.
 - The run that produced a published benchmark number is recorded in `ROADMAP.md`. The README states the comparison.
 - A behavior change updates `SPEC.md` and `ROADMAP.md` in the same change.

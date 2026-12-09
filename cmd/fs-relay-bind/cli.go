@@ -1,14 +1,11 @@
 package main
 
 import (
-	"context"
 	"flag"
 	"fmt"
 	"os"
-	"os/exec"
 	"runtime/debug"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -85,21 +82,11 @@ type mountServer interface {
 	Wait()
 }
 
-// lazyUnmount detaches a busy FUSE mountpoint so it clears when open files close.
-func lazyUnmount(mnt string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	if err := exec.CommandContext(ctx, "fusermount3", "-uz", mnt).Run(); err == nil {
-		return nil
-	}
-	return syscall.Unmount(mnt, syscall.MNT_DETACH)
-}
-
 func busyError(mnt string, detachErr error) error {
 	if detachErr != nil {
 		return fmt.Errorf("mount %s is busy and lazy unmount failed: %w", mnt, detachErr)
 	}
-	return fmt.Errorf("mount %s is busy; close open files or run fusermount3 -uz %s", mnt, mnt)
+	return fmt.Errorf("mount %s is busy; close open files or run %s %s", mnt, unmountHint, mnt)
 }
 
 func isDone(done <-chan struct{}) bool {
@@ -131,7 +118,7 @@ func runDetach(mnt string, done <-chan struct{}, detach func(string) error, sigc
 		if isDone(done) {
 			return nil
 		}
-		return fmt.Errorf("mount %s is busy and unmount was interrupted; run fusermount3 -uz %s", mnt, mnt)
+		return fmt.Errorf("mount %s is busy and unmount was interrupted; run %s %s", mnt, unmountHint, mnt)
 	}
 }
 

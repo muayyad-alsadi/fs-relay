@@ -75,6 +75,8 @@ You can place the binaries in `~/.local/bin/` or `/usr/local/bin` (and ensure th
 The binary `fs-relay` goes on the storage machine, and `fs-relay-bind` to as many client machines as you want.
 There is no cross dependency between the two and there is no problem if you put both on every machine.
 
+On a Mac, only the mount runs. Install macFUSE, then download `fs-relay-macos-universal.zip` from the releases page. It works on Apple silicon and Intel. [docs/howto-macos.md](docs/howto-macos.md) has the steps.
+
 ## Run
 
 For simplicity, we are running the binaries relative to their build directory.
@@ -103,7 +105,7 @@ install -d -m 700 ~/.config/fs-relay
 | `fs-relay` | `-token-file` | | Read shared secret from a mode-0600 file (recommended) |
 | `fs-relay` | `-token` | random on stderr | Pass secret on command line (visible in `ps aux`) |
 | `fs-relay` | `-force-multi-serve` | `false` | Serve a `-data` directory already locked by another `fs-relay` |
-| `fs-relay-bind` | `-url` | `http://127.0.0.1:8080` | Server URL (`http://` is added when the scheme is omitted) |
+| `fs-relay-bind` | `-url` | `http://127.0.0.1:8080` | Server URL (the `http` scheme is added when none is given) |
 | `fs-relay-bind` | `-ns` | `default` | Namespace directory under `-data` on the server |
 | `fs-relay-bind` | `-token-file` | | Read shared secret from a mode-0600 file |
 | `fs-relay-bind` | `-token` | | Pass shared secret on command line |
@@ -150,7 +152,7 @@ Both binaries can update themselves (and their companion binary if it is install
 ./fs-relay update
 ```
 
-`update` verifies the release archive against its SHA-256 digest, preserves existing file permissions, stages the updated binaries in temporary files in the target directory, and rolls back if either binary fails to swap. Run `update` separately on any other hosts or directories. On startup, release builds of `fs-relay` check once every 12 hours in the background whether a newer release is out and print a notice on stderr (`fs-relay-bind` and development builds skip the check). Set `FS_RELAY_NO_UPDATE_CHECK=1` to disable the startup check.
+`update` verifies the release archive against its SHA-256 digest, preserves existing file permissions, stages the updated binaries in temporary files in the target directory, and rolls back if either binary fails to swap. On Linux, updating either `fs-relay` or `fs-relay-bind` updates both, because they ship in one archive. On a Mac, `fs-relay-bind update` updates in place when its folder is writable by you (for example `~/.local/bin`); otherwise it stops and asks you to rerun the same command with `sudo`, and never runs `sudo` itself. Run `update` separately on any other hosts or directories. On startup, release builds of `fs-relay` check once every 12 hours in the background whether a newer release is out and print a notice on stderr (`fs-relay-bind` and development builds skip the check). Set `FS_RELAY_NO_UPDATE_CHECK=1` to disable the startup check.
 
 ### Smoke check
 
@@ -163,6 +165,17 @@ sqlite3 /mnt/fs-relay/app.db "PRAGMA journal_mode=DELETE; CREATE TABLE IF NOT EX
 ```
 
 A lock is advisory: a process that opens the files under `data/` directly is outside the table.
+
+On a Mac, the same checks apply with these additions. Each needs a Mac with macFUSE and none has been run yet.
+
+1. Without macFUSE, `fs-relay-bind` prints a message that names the macOS guide and exits with status 1.
+2. With macFUSE installed but its extension not approved, the message names the guide.
+3. Mount, list, read a file larger than the raw window, write one, and unmount.
+4. Mount one name on a Mac and on a Linux host. On the Mac, stat and read a file, list its directory, and stat a name that does not exist yet, so all four are cached. Within 100 ms, change the file and create the missing name from the Linux mount, then look on the Mac within 200 ms. Record both intervals. A change seen less than 500 ms after priming came from the cache notification, because entries and attributes are kept 1 s and a missing name 500 ms. As a control, repeat with the change made directly in the server's data directory, which sends no notification. The Mac must then show it only after those timeouts.
+5. Open the mount in Finder. No `._*` or `.DS_Store` file appears in the data directory on the server.
+6. Run `fs-relay-bind update` from the previous release.
+7. On macFUSE 5.5.0 or newer, hold `flock` and an `fcntl` range lock on the Mac and try the same lock from a Linux mount: it blocks or fails with `EAGAIN`, and succeeds after the Mac releases. Repeat the other way round. Close the file on the Mac without unlocking, and the Linux lock then succeeds.
+8. On a macFUSE older than 5.5.0, the mount warns once that locks are local to the Mac.
 
 ## How such performance is even possible?
 

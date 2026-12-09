@@ -92,7 +92,8 @@ func putParams(b *flatbuffers.Builder, p *Params) flatbuffers.UOffsetT {
 	target := putStr(b, p.Target)
 	client := putStr(b, p.Client)
 	data := putBytes(b, p.Data)
-	inodes := putInodes(b, p.Inodes)
+	inodes := putUint64s(b, p.Inodes)
+	paths := putStrings(b, p.Paths)
 	FbParamsStart(b)
 	addOffset(b, ns, FbParamsAddNamespace)
 	FbParamsAddInode(b, p.Inode)
@@ -119,18 +120,41 @@ func putParams(b *flatbuffers.Builder, p *Params) flatbuffers.UOffsetT {
 	FbParamsAddOwner(b, p.Owner)
 	FbParamsAddPid(b, p.Pid)
 	FbParamsAddLock(b, p.Lock)
+	addOffset(b, paths, FbParamsAddPaths)
+	FbParamsAddWithParents(b, p.WithParents)
 	return FbParamsEnd(b)
 }
 
-func putInodes(b *flatbuffers.Builder, v []uint64) flatbuffers.UOffsetT {
+func putUint64s(b *flatbuffers.Builder, v []uint64) flatbuffers.UOffsetT {
 	if len(v) == 0 {
 		return 0
 	}
-	FbParamsStartInodesVector(b, len(v))
+	b.StartVector(8, len(v), 8)
 	for i := len(v) - 1; i >= 0; i-- {
 		b.PrependUint64(v[i])
 	}
 	return b.EndVector(len(v))
+}
+
+func putStrings(b *flatbuffers.Builder, v []string) flatbuffers.UOffsetT {
+	return putOffsets(b, len(v), func(i int) flatbuffers.UOffsetT { return b.CreateString(v[i]) })
+}
+
+// putOffsets builds a vector of n strings or tables. Each element is made
+// first, because a builder cannot nest.
+func putOffsets(b *flatbuffers.Builder, n int, make1 func(int) flatbuffers.UOffsetT) flatbuffers.UOffsetT {
+	if n == 0 {
+		return 0
+	}
+	offs := make([]flatbuffers.UOffsetT, n)
+	for i := range offs {
+		offs[i] = make1(i)
+	}
+	b.StartVector(4, n, 4)
+	for i := n - 1; i >= 0; i-- {
+		b.PrependUOffsetT(offs[i])
+	}
+	return b.EndVector(n)
 }
 
 func putResult(b *flatbuffers.Builder, res *Result) flatbuffers.UOffsetT {
@@ -138,13 +162,16 @@ func putResult(b *flatbuffers.Builder, res *Result) flatbuffers.UOffsetT {
 		return 0
 	}
 	attr := putAttr(b, res.Attr)
-	entries := putDirents(b, res.Entries)
+	entries := putOffsets(b, len(res.Entries), func(i int) flatbuffers.UOffsetT { return putDirent(b, res.Entries[i]) })
 	data := putBytes(b, res.Data)
 	target := putStr(b, res.Target)
 	stat := putStat(b, res.Stat)
-	blobs := putBlobs(b, res.Blobs)
-	listings := putListings(b, res.Listings)
+	blobs := putOffsets(b, len(res.Blobs), func(i int) flatbuffers.UOffsetT { return putBlob(b, res.Blobs[i]) })
+	listings := putOffsets(b, len(res.Listings), func(i int) flatbuffers.UOffsetT { return putListing(b, res.Listings[i]) })
 	lock := putLock(b, res.Lock)
+	paths := putStrings(b, res.Paths)
+	inodes := putUint64s(b, res.Inodes)
+	missing := putStrings(b, res.NotFound)
 	FbResultStart(b)
 	addOffset(b, attr, FbResultAddAttr)
 	addOffset(b, entries, FbResultAddEntries)
@@ -156,6 +183,9 @@ func putResult(b *flatbuffers.Builder, res *Result) flatbuffers.UOffsetT {
 	addOffset(b, blobs, FbResultAddBlobs)
 	addOffset(b, listings, FbResultAddListings)
 	addOffset(b, lock, FbResultAddLock)
+	addOffset(b, paths, FbResultAddPaths)
+	addOffset(b, inodes, FbResultAddInodes)
+	addOffset(b, missing, FbResultAddNotFound)
 	return FbResultEnd(b)
 }
 
@@ -186,21 +216,6 @@ func putAttr(b *flatbuffers.Builder, a *Attr) flatbuffers.UOffsetT {
 	FbAttrAddMtime(b, a.Mtime)
 	FbAttrAddCtime(b, a.Ctime)
 	return FbAttrEnd(b)
-}
-
-func putDirents(b *flatbuffers.Builder, entries []Dirent) flatbuffers.UOffsetT {
-	if len(entries) == 0 {
-		return 0
-	}
-	offs := make([]flatbuffers.UOffsetT, len(entries))
-	for i := range entries {
-		offs[i] = putDirent(b, entries[i])
-	}
-	FbResultStartEntriesVector(b, len(offs))
-	for i := len(offs) - 1; i >= 0; i-- {
-		b.PrependUOffsetT(offs[i])
-	}
-	return b.EndVector(len(offs))
 }
 
 func putDirent(b *flatbuffers.Builder, d Dirent) flatbuffers.UOffsetT {
@@ -235,57 +250,12 @@ func putStat(b *flatbuffers.Builder, s *FSStat) flatbuffers.UOffsetT {
 	return FbFSStatEnd(b)
 }
 
-func putBlobs(b *flatbuffers.Builder, blobs []Blob) flatbuffers.UOffsetT {
-	if len(blobs) == 0 {
-		return 0
-	}
-	offs := make([]flatbuffers.UOffsetT, len(blobs))
-	for i := range blobs {
-		offs[i] = putBlob(b, blobs[i])
-	}
-	FbResultStartBlobsVector(b, len(offs))
-	for i := len(offs) - 1; i >= 0; i-- {
-		b.PrependUOffsetT(offs[i])
-	}
-	return b.EndVector(len(offs))
-}
-
-func putListings(b *flatbuffers.Builder, listings []Listing) flatbuffers.UOffsetT {
-	if len(listings) == 0 {
-		return 0
-	}
-	offs := make([]flatbuffers.UOffsetT, len(listings))
-	for i := range listings {
-		offs[i] = putListing(b, listings[i])
-	}
-	FbResultStartListingsVector(b, len(offs))
-	for i := len(offs) - 1; i >= 0; i-- {
-		b.PrependUOffsetT(offs[i])
-	}
-	return b.EndVector(len(offs))
-}
-
 func putListing(b *flatbuffers.Builder, listing Listing) flatbuffers.UOffsetT {
-	ents := putListingEntries(b, listing.Entries)
+	ents := putOffsets(b, len(listing.Entries), func(i int) flatbuffers.UOffsetT { return putDirent(b, listing.Entries[i]) })
 	FbListingStart(b)
 	FbListingAddIno(b, listing.Inode)
 	addOffset(b, ents, FbListingAddEntries)
 	return FbListingEnd(b)
-}
-
-func putListingEntries(b *flatbuffers.Builder, entries []Dirent) flatbuffers.UOffsetT {
-	if len(entries) == 0 {
-		return 0
-	}
-	offs := make([]flatbuffers.UOffsetT, len(entries))
-	for i := range entries {
-		offs[i] = putDirent(b, entries[i])
-	}
-	FbListingStartEntriesVector(b, len(offs))
-	for i := len(offs) - 1; i >= 0; i-- {
-		b.PrependUOffsetT(offs[i])
-	}
-	return b.EndVector(len(offs))
 }
 
 func putBlob(b *flatbuffers.Builder, blob Blob) flatbuffers.UOffsetT {
@@ -332,49 +302,80 @@ func decodeFBRequest(buf []byte) (Request, error) {
 	}
 	req := Request{ID: env.Id(), Method: string(env.Method())}
 	if p := env.Params(new(FbParams)); p != nil {
-		req.Params = paramsFrom(p)
+		params, err := paramsFrom(p)
+		if err != nil {
+			return Request{}, err
+		}
+		req.Params = params
 	}
 	return req, nil
 }
 
-func paramsFrom(p *FbParams) Params {
-	return Params{
-		Namespace: string(p.Namespace()),
-		Inode:     p.Inode(),
-		NewInode:  p.NewInode(),
-		Name:      string(p.Name()),
-		NewName:   string(p.NewName()),
-		Fh:        p.Fh(),
-		Mode:      p.Mode(),
-		Flags:     p.Flags(),
-		Valid:     p.Valid(),
-		Mask:      p.Mask(),
-		Offset:    p.Offset(),
-		Size:      p.Size(),
-		Atime:     p.Atime(),
-		Mtime:     p.Mtime(),
-		UID:       p.Uid(),
-		GID:       p.Gid(),
-		Target:    string(p.Target()),
-		Data:      p.DataBytes(),
-		Inodes:    inodesFrom(p),
-		Client:    string(p.Client()),
-		FhOut:     p.FhOut(),
-		OffsetOut: p.OffsetOut(),
-		Owner:     p.Owner(),
-		Pid:       p.Pid(),
-		Lock:      p.Lock(),
+func paramsFrom(p *FbParams) (Params, error) {
+	paths, err := stringsFrom("paths", p.PathsLength(), p.Paths)
+	if err != nil {
+		return Params{}, err
 	}
+	return Params{
+		Namespace:   string(p.Namespace()),
+		Inode:       p.Inode(),
+		NewInode:    p.NewInode(),
+		Name:        string(p.Name()),
+		NewName:     string(p.NewName()),
+		Fh:          p.Fh(),
+		Mode:        p.Mode(),
+		Flags:       p.Flags(),
+		Valid:       p.Valid(),
+		Mask:        p.Mask(),
+		Offset:      p.Offset(),
+		Size:        p.Size(),
+		Atime:       p.Atime(),
+		Mtime:       p.Mtime(),
+		UID:         p.Uid(),
+		GID:         p.Gid(),
+		Target:      string(p.Target()),
+		Data:        p.DataBytes(),
+		Inodes:      uint64sFrom(p.InodesLength(), p.Inodes),
+		Client:      string(p.Client()),
+		FhOut:       p.FhOut(),
+		OffsetOut:   p.OffsetOut(),
+		Owner:       p.Owner(),
+		Pid:         p.Pid(),
+		Lock:        p.Lock(),
+		Paths:       paths,
+		WithParents: p.WithParents(),
+	}, nil
 }
 
-func inodesFrom(p *FbParams) []uint64 {
-	n := p.InodesLength()
+// stringsFrom copies a vector of strings. A FlatBuffers vector holds offsets,
+// so many entries may point at one long string; the count and the total bytes
+// are checked before anything is copied.
+func stringsFrom(what string, n int, at func(int) []byte) ([]string, error) {
+	if n == 0 {
+		return nil, nil
+	}
+	if n > MaxPathVector {
+		return nil, fmt.Errorf("%s: %d entries, at most %d: %w", what, n, MaxPathVector, ErrParams)
+	}
+	out := make([]string, n)
+	total := 0
+	for i := range out {
+		b := at(i)
+		if total += len(b); total > MaxPathBytes {
+			return nil, fmt.Errorf("%s: more than %d bytes: %w", what, MaxPathBytes, ErrParams)
+		}
+		out[i] = string(b)
+	}
+	return out, nil
+}
+
+func uint64sFrom(n int, at func(int) uint64) []uint64 {
 	if n == 0 {
 		return nil
 	}
 	out := make([]uint64, n)
-	for i := 0; i < n; i++ {
-		out[i] = p.Inodes(i)
+	for i := range out {
+		out[i] = at(i)
 	}
 	return out
 }
@@ -386,7 +387,10 @@ func decodeFBReply(buf []byte) (Reply, error) {
 	}
 	rp := Reply{ID: env.Id(), Client: string(env.Client()), Fault: string(env.Fault()), Release: string(env.Release())}
 	if res := env.Result(new(FbResult)); res != nil {
-		got := resultFrom(res)
+		got, err := resultFrom(res)
+		if err != nil {
+			return Reply{}, err
+		}
 		rp.Result = &got
 	}
 	if e := env.Failure(new(FbFailure)); e != nil {
@@ -398,7 +402,15 @@ func decodeFBReply(buf []byte) (Reply, error) {
 	return rp, nil
 }
 
-func resultFrom(res *FbResult) Result {
+func resultFrom(res *FbResult) (Result, error) {
+	paths, err := stringsFrom("paths", res.PathsLength(), res.Paths)
+	if err != nil {
+		return Result{}, err
+	}
+	notFound, err := stringsFrom("not found", res.NotFoundLength(), res.NotFound)
+	if err != nil {
+		return Result{}, err
+	}
 	out := Result{
 		Fh:       res.Fh(),
 		Data:     res.DataBytes(),
@@ -407,6 +419,9 @@ func resultFrom(res *FbResult) Result {
 		Entries:  direntsFrom(res),
 		Blobs:    blobsFrom(res),
 		Listings: listingsFrom(res),
+		Paths:    paths,
+		Inodes:   uint64sFrom(res.InodesLength(), res.Inodes),
+		NotFound: notFound,
 	}
 	if a := res.Attr(new(FbAttr)); a != nil {
 		attr := attrFrom(a)
@@ -420,7 +435,7 @@ func resultFrom(res *FbResult) Result {
 		lock := lockFrom(l)
 		out.Lock = &lock
 	}
-	return out
+	return out, nil
 }
 
 func lockFrom(l *FbLock) Lock {

@@ -2,8 +2,13 @@ package wire
 
 import (
 	"bytes"
+	"encoding/hex"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
+
+	flatbuffers "github.com/google/flatbuffers/go"
 )
 
 func TestGoldenReaddir(t *testing.T) {
@@ -235,5 +240,122 @@ func TestLockResult(t *testing.T) {
 	}
 	if res.Lock == nil || *res.Lock != (Lock{}) {
 		t.Fatalf("zero lock %+v", res.Lock)
+	}
+}
+
+// TestGoldenUnchanged proves a lookup and a read message are the same bytes
+// they were before resolve added its fields, and pins the resolve encodings
+// so a swapped field slot fails.
+func TestGoldenUnchanged(t *testing.T) {
+	attr := &Attr{Ino: 7, Mode: 0o100644, Size: 12, Nlink: 1, Uid: 1000, Gid: 1000, Atime: 1, Mtime: 2, Ctime: 3}
+	tests := []struct {
+		name string
+		make func() ([]byte, error)
+		want string
+	}{
+		{"lookup request", func() ([]byte, error) {
+			return MarshalRequest(Lookup, Params{Namespace: "demo", Inode: 1, Name: "dir"})
+		}, "140000004653523100000a000c000000080004000a0000002000000004000000060000006c6f6f6b757000000c00140010000800000004000c0000001000000001000000000000000c00000003000000646972000400000064656d6f00000000"},
+		{"read request", func() ([]byte, error) {
+			return MarshalRequest(Read, Params{Namespace: "demo", Fh: 3, Offset: 4096, Size: 8192})
+		}, "18000000465352310000000000000a000c000000080004000a00000030000000040000000400000072656164000000001c0020001c000000000000000000140000000000000000000c0004001c000000002000000000000000100000000000000300000000000000040000000400000064656d6f00000000"},
+		{"lookup result", func() ([]byte, error) { return MarshalResult(Result{Attr: attr}) },
+			"14000000465352310c000a0000000000000004000c0000000c000000000006000a000400060000001c0000000000160044003c0038002c0028002400200014000c0004001600000003000000000000000200000000000000010000000000000000000000e8030000e8030000010000000c0000000000000000000000a48100000700000000000000"},
+		{"read result", func() ([]byte, error) { return MarshalResult(Result{Data: []byte("hello")}) },
+			"0800000046535231f8ffffff100000000c00080000000000000004000c000000040000000500000068656c6c6f000000"},
+		{"resolve request", func() ([]byte, error) {
+			return MarshalRequest(Resolve, Params{Namespace: "demo", Paths: []string{"foo/bar", "baz"}, WithParents: true})
+		}, "140000004653523100000a000c000000080004000a0000005000000004000000070000007265736f6c76650000003a0010000c00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000080007003a0000000000000108000000240000000200000010000000040000000300000062617a0007000000666f6f2f626172000400000064656d6f00000000"},
+		{"resolve result", func() ([]byte, error) {
+			return MarshalResult(Result{Paths: []string{"foo", "foo/bar"}, Inodes: []uint64{2, 3}, NotFound: []string{"baz"}})
+		}, "14000000465352310c000a0000000000000004000c0000002400000000001e00100000000000000000000000000000000000000000000c00080004001e0000000c000000180000002800000001000000040000000300000062617a00020000000200000000000000030000000000000002000000140000000400000007000000666f6f2f6261720003000000666f6f00"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			b, err := tc.make()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := hex.EncodeToString(b); got != tc.want {
+				t.Fatalf("bytes changed:\n got %s\nwant %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestResolveRoundTrip(t *testing.T) {
+	p := Params{Namespace: "demo", Paths: []string{"foo/bar", "baz"}, WithParents: true}
+	b, err := MarshalRequest(Resolve, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := DecodeRequest(bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.Method != Resolve || !slices.Equal(req.Params.Paths, p.Paths) || !req.Params.WithParents {
+		t.Fatalf("decoded %+v", req)
+	}
+	want := Result{Paths: []string{"foo", "foo/bar"}, Inodes: []uint64{2, 3}, NotFound: []string{"baz"}}
+	rb, err := MarshalResult(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := DecodeResponse(rb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.Paths, want.Paths) || !slices.Equal(got.Inodes, want.Inodes) || !slices.Equal(got.NotFound, want.NotFound) {
+		t.Fatalf("decoded %+v", got)
+	}
+}
+
+// sharedPaths builds a request whose Paths vector has n offsets to one string
+// of size bytes, the shape that makes a decoder copy n*size bytes.
+func sharedPaths(t *testing.T, n, size int) []byte {
+	t.Helper()
+	b := flatbuffers.NewBuilder(size + 8*n)
+	s := b.CreateString(strings.Repeat("a", size))
+	FbParamsStartPathsVector(b, n)
+	for range n {
+		b.PrependUOffsetT(s)
+	}
+	vec := b.EndVector(n)
+	FbParamsStart(b)
+	FbParamsAddPaths(b, vec)
+	params := FbParamsEnd(b)
+	FbEnvelopeStart(b)
+	FbEnvelopeAddParams(b, params)
+	b.FinishWithFileIdentifier(FbEnvelopeEnd(b), []byte(fbID))
+	return b.FinishedBytes()
+}
+
+func TestDecodePathVectorBounds(t *testing.T) {
+	cases := []struct {
+		name    string
+		n, size int
+		ok      bool
+	}{
+		{"few short", 3, 5, true},
+		{"duplicates over distinct limit", MaxReads + 1, 1, true},
+		{"at count limit", MaxPathVector, 1, true},
+		{"over count limit", MaxPathVector + 1, 1, false},
+		{"shared long string", 60000, 512 << 10, false},
+		{"over total bytes", 2, MaxPathBytes, false},
+		{"one path at byte limit", 1, MaxPathBytes, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := DecodeRequestBuffer(sharedPaths(t, tc.n, tc.size))
+			if tc.ok {
+				if err != nil || len(req.Params.Paths) != tc.n {
+					t.Fatalf("got %d paths, err %v", len(req.Params.Paths), err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrParams) {
+				t.Fatalf("err %v, want ErrParams", err)
+			}
+		})
 	}
 }
