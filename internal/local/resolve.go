@@ -45,9 +45,10 @@ func resolve(ctx context.Context, t *Tree, p wire.Params) (wire.Result, error) {
 }
 
 // sortedPaths validates every path and returns them in byte order, distinct.
-// The caller's slice is not changed.
+// The caller's slice is not changed. The limit counts the distinct prefixes the
+// walk would visit, so a duplicate costs nothing.
 func sortedPaths(in []string) ([]string, error) {
-	if len(in) == 0 || len(in) > wire.MaxReads {
+	if len(in) == 0 || len(in) > wire.MaxPathVector {
 		return nil, syscall.EINVAL
 	}
 	for _, path := range in {
@@ -58,36 +59,30 @@ func sortedPaths(in []string) ([]string, error) {
 	out := slices.Clone(in)
 	slices.Sort(out)
 	out = slices.Compact(out)
-	if distinctComponents(out) > wire.MaxReads {
+	if !withinPrefixLimit(out) {
 		return nil, syscall.EINVAL
 	}
 	return out, nil
 }
 
-// distinctComponents counts the prefixes the walk would visit, whether or not
-// they exist. Paths are sorted, so a path shares its leading components with
-// the one before it and with no earlier one that the previous does not share.
-func distinctComponents(paths []string) int {
-	n, prev := 0, ""
+// withinPrefixLimit reports whether the paths have at most MaxReads distinct
+// prefixes, counting those that do not exist.
+func withinPrefixLimit(paths []string) bool {
+	prefixes := make(map[string]struct{}, wire.MaxReads+1)
 	for _, path := range paths {
-		n += strings.Count(path, "/") + 1 - sharedComponents(prev, path)
-		prev = path
-	}
-	return n
-}
-
-// sharedComponents is how many leading components a and b have in common.
-func sharedComponents(a, b string) int {
-	n := 0
-	for a != "" && b != "" {
-		x, restA, _ := strings.Cut(a, "/")
-		y, restB, _ := strings.Cut(b, "/")
-		if x != y {
-			return n
+		for off := 0; off < len(path); {
+			end := len(path)
+			if i := strings.IndexByte(path[off:], '/'); i >= 0 {
+				end = off + i
+			}
+			prefixes[path[:end]] = struct{}{}
+			if len(prefixes) > wire.MaxReads {
+				return false
+			}
+			off = end + 1
 		}
-		n, a, b = n+1, restA, restB
 	}
-	return n
+	return true
 }
 
 // checkPath refuses a path that is not relative or has an empty, dot, or

@@ -281,3 +281,44 @@ func BenchmarkResolve(b *testing.B) {
 		}
 	})
 }
+
+// TestResolveLimitCountsDistinct: duplicates cost nothing, and a prefix shared
+// by paths that sort apart is counted once.
+func TestResolveLimitCountsDistinct(t *testing.T) {
+	dups := make([]string, wire.MaxReads+1)
+	for i := range dups {
+		dups[i] = "a"
+	}
+	interleaved := []string{"a", "a.b", "a/x"}
+	for i := range 29 {
+		interleaved = append(interleaved, fmt.Sprintf("z%02d", i))
+	}
+	tests := []struct {
+		name  string
+		paths []string
+		ok    bool
+	}{
+		{"duplicates of one path", dups, true},
+		{"prefix shared across byte order", interleaved, true},
+		{"one more distinct prefix", append(slices.Clone(interleaved), "z29"), false},
+		{"raw count over the decode bound", make([]string, wire.MaxPathVector+1), false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if len(tc.paths) > wire.MaxPathVector {
+				for i := range tc.paths {
+					tc.paths[i] = "a"
+				}
+			}
+			tr, _ := resolveFixture(t)
+			if tc.ok {
+				call(t, tr, wire.Resolve, wire.Params{Paths: tc.paths})
+				return
+			}
+			err := callErr(t, tr, wire.Resolve, wire.Params{Paths: tc.paths})
+			if got := errnoOf(t, err); got != syscall.EINVAL {
+				t.Fatalf("errno %v, err %v", got, err)
+			}
+		})
+	}
+}
