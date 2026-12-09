@@ -2,7 +2,9 @@ package wire
 
 import (
 	"bytes"
+	"encoding/hex"
 	"errors"
+	"slices"
 	"testing"
 )
 
@@ -235,5 +237,65 @@ func TestLockResult(t *testing.T) {
 	}
 	if res.Lock == nil || *res.Lock != (Lock{}) {
 		t.Fatalf("zero lock %+v", res.Lock)
+	}
+}
+
+// TestGoldenUnchanged proves a lookup and a read message are the same bytes
+// they were before resolve added its fields.
+func TestGoldenUnchanged(t *testing.T) {
+	attr := &Attr{Ino: 7, Mode: 0o100644, Size: 12, Nlink: 1, Uid: 1000, Gid: 1000, Atime: 1, Mtime: 2, Ctime: 3}
+	tests := []struct {
+		name string
+		make func() ([]byte, error)
+		want string
+	}{
+		{"lookup request", func() ([]byte, error) {
+			return MarshalRequest(Lookup, Params{Namespace: "demo", Inode: 1, Name: "dir"})
+		}, "140000004653523100000a000c000000080004000a0000002000000004000000060000006c6f6f6b757000000c00140010000800000004000c0000001000000001000000000000000c00000003000000646972000400000064656d6f00000000"},
+		{"read request", func() ([]byte, error) {
+			return MarshalRequest(Read, Params{Namespace: "demo", Fh: 3, Offset: 4096, Size: 8192})
+		}, "18000000465352310000000000000a000c000000080004000a00000030000000040000000400000072656164000000001c0020001c000000000000000000140000000000000000000c0004001c000000002000000000000000100000000000000300000000000000040000000400000064656d6f00000000"},
+		{"lookup result", func() ([]byte, error) { return MarshalResult(Result{Attr: attr}) },
+			"14000000465352310c000a0000000000000004000c0000000c000000000006000a000400060000001c0000000000160044003c0038002c0028002400200014000c0004001600000003000000000000000200000000000000010000000000000000000000e8030000e8030000010000000c0000000000000000000000a48100000700000000000000"},
+		{"read result", func() ([]byte, error) { return MarshalResult(Result{Data: []byte("hello")}) },
+			"0800000046535231f8ffffff100000000c00080000000000000004000c000000040000000500000068656c6c6f000000"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			b, err := tc.make()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := hex.EncodeToString(b); got != tc.want {
+				t.Fatalf("bytes changed:\n got %s\nwant %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestResolveRoundTrip(t *testing.T) {
+	p := Params{Namespace: "demo", Paths: []string{"foo/bar", "baz"}, WithParents: true}
+	b, err := MarshalRequest(Resolve, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := DecodeRequest(bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.Method != Resolve || !slices.Equal(req.Params.Paths, p.Paths) || !req.Params.WithParents {
+		t.Fatalf("decoded %+v", req)
+	}
+	want := Result{Paths: []string{"foo", "foo/bar"}, Inodes: []uint64{2, 3}, NotFound: []string{"baz"}}
+	rb, err := MarshalResult(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := DecodeResponse(rb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.Paths, want.Paths) || !slices.Equal(got.Inodes, want.Inodes) || !slices.Equal(got.NotFound, want.NotFound) {
+		t.Fatalf("decoded %+v", got)
 	}
 }

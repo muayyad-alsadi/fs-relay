@@ -27,3 +27,28 @@ func TestRoute(t *testing.T) {
 		}
 	}
 }
+
+// With no splice ceiling (Darwin), a read never takes the pipe path.
+func TestRouteNoSplice(t *testing.T) {
+	const min, max = 128 << 10, 1 << 20
+	cases := []struct {
+		name  string
+		write bool
+		n     int
+		want  path
+	}{
+		{"small read", false, 100, viaEnvelope},
+		{"window min read", false, min, viaRawBuf},
+		{"window max read", false, max, viaRawBuf},
+		{"above window read", false, max + 1, viaEnvelope},
+		{"window write", true, min, viaRawWrite},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := route(tc.write, tc.n, min, max, 0)
+			if got == viaRawPipe || got != tc.want {
+				t.Fatalf("got %d want %d", got, tc.want)
+			}
+		})
+	}
+}

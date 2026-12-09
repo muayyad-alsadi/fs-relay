@@ -1,0 +1,75 @@
+# fs-relay on a Mac
+
+The server, `fs-relay`, runs on Linux. A Mac runs only the mount, `fs-relay-bind`. It shows one namespace from your server as a folder.
+
+This page takes about ten minutes, plus two restarts on an Apple silicon Mac.
+
+## 1. Install macFUSE
+
+fs-relay needs macFUSE to mount a folder on macOS. This project does not bundle it, because its license does not allow that. Download the installer yourself from the official site, <https://macfuse.github.io/>.
+
+Use macFUSE 5.5.0 or newer. Older versions mount fine, but file locks then stay on your Mac and other machines cannot see them.
+
+On an Apple silicon Mac, allow the kernel extension once:
+
+1. Shut the Mac down. Hold the power button until the startup options appear, and open Recovery.
+2. Open Startup Security Utility, choose Reduced Security, and tick the box that allows user management of kernel extensions from identified developers.
+3. Restart.
+4. Open System Settings, then Privacy & Security. Allow the macFUSE system software. Restart again.
+
+Check that the install worked. This file must exist:
+
+```bash
+ls /Library/Filesystems/macfuse.fs/Contents/Resources/mount_macfuse
+```
+
+## 2. Install fs-relay-bind
+
+Download `fs-relay-macos-universal.zip` from the [releases page](https://github.com/muayyad-alsadi/fs-relay/releases). One file serves Apple silicon and Intel Macs.
+
+```bash
+ditto -x -k fs-relay-macos-universal.zip .
+xattr -d com.apple.quarantine fs-relay-bind
+sudo mv fs-relay-bind /usr/local/bin/
+```
+
+The `xattr` line is needed because the program is not notarized by Apple. Without it, macOS refuses to run it.
+
+## 3. Mount
+
+Start the server on your Linux machine first. Then, on the Mac:
+
+```bash
+mkdir -p ~/fs-relay
+fs-relay-bind -url http://127.0.0.1:8080 -ns demo -token local-demo ~/fs-relay
+```
+
+Put your server's address, namespace name, and token in place of the example values. The folder must exist and be empty. `fs-relay-bind -h` lists every flag. The command stays in the foreground; press Ctrl-C to unmount.
+
+## 4. Unmount
+
+Ctrl-C in the terminal that runs the mount is enough. If files are still open and the folder stays busy, close them, or run:
+
+```bash
+diskutil unmount force ~/fs-relay
+```
+
+## 5. Update
+
+```bash
+fs-relay-bind update
+```
+
+## Messages you may see
+
+- macFUSE is not installed: do step 1. If it is installed, restart and check that the helper file above exists.
+- The mount fails and the message mentions the kernel extension: it is not approved yet. Repeat the Apple silicon steps in step 1.
+- Locks on this mount are local to this Mac: your macFUSE is older than 5.5.0. Update macFUSE to share locks with other machines.
+
+## What to know
+
+- On macFUSE older than 5.5.0, locks are local to the Mac. Do not open the same SQLite database from a Mac mount and from another mount: its locking cannot protect it there.
+- Changes made by another machine show up on the Mac within about one second.
+- Extended attributes are not supported.
+- Finder's metadata files (`._*` and `.DS_Store`) are refused, so they never reach the server.
+- Spotlight can scan the share and make it slow. Put an empty file named `.metadata_never_index` at the share root to keep it off.

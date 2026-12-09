@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"syscall"
+	"time"
 
 	"fs-relay/internal/client"
 	"fs-relay/internal/wire"
@@ -27,6 +28,7 @@ type node struct {
 	ino       uint64
 	rawMin    int
 	spliceMax int
+	sf        *statfsCache
 
 	mu    sync.Mutex
 	attr  wire.Attr
@@ -111,7 +113,7 @@ func (n *node) disownPlace(parent uint64, name string) {
 }
 
 func (n *node) spawn(ctx context.Context, a wire.Attr, out *fuse.EntryOut) (*node, *fs.Inode) {
-	ch := &node{c: n.c, k: n.k, r: n.r, ino: a.Ino, rawMin: n.rawMin, spliceMax: n.spliceMax}
+	ch := &node{c: n.c, k: n.k, r: n.r, ino: a.Ino, rawMin: n.rawMin, spliceMax: n.spliceMax, sf: n.sf}
 	mode := a.Mode & syscall.S_IFMT
 	ino := n.NewInode(ctx, ch, fs.StableAttr{Mode: mode, Ino: a.Ino})
 	live, ok := ino.Operations().(*node)
@@ -309,6 +311,9 @@ func (n *node) Access(ctx context.Context, mask uint32) syscall.Errno {
 }
 
 func (n *node) Statfs(ctx context.Context, out *fuse.StatfsOut) syscall.Errno {
+	if statfsTTL > 0 && n.sf.fresh(out) {
+		return 0
+	}
 	res, errno := n.call(ctx, wire.Statfs, wire.Params{})
 	if errno != 0 {
 		return errno
@@ -321,6 +326,9 @@ func (n *node) Statfs(ctx context.Context, out *fuse.StatfsOut) syscall.Errno {
 	out.Bsize = res.Stat.Bsize
 	out.NameLen = res.Stat.NameLen
 	out.Frsize = res.Stat.Frsize
+	if statfsTTL > 0 {
+		n.sf.store(out)
+	}
 	return 0
 }
 
@@ -355,4 +363,41 @@ func setattrParams(in *fuse.SetAttrIn) wire.Params {
 		p.Fh = fh
 	}
 	return p
+}
+
+// statfsCache holds the last STATFS answer, shared by every node of one mount.
+type statfsCache struct {
+	mu  sync.Mutex
+	at  time.Time
+	out fuse.StatfsOut
+	now func() time.Time
+}
+
+// newRoot builds the root node of a mount.
+func newRoot(c caller, k *kernel) *node {
+	return &node{c: c, k: k, ino: 1, sf: &statfsCache{now: time.Now}}
+}
+
+// fresh copies the last answer into out when it is younger than statfsTTL.
+func (s *statfsCache) fresh(out *fuse.StatfsOut) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.at.IsZero() || s.now().Sub(s.at) >= statfsTTL {
+		return false
+	}
+	*out = s.out
+	return true
+}
+
+// store remembers out as the answer to reuse.
+func (s *statfsCache) store(out *fuse.StatfsOut) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.at, s.out = s.now(), *out
+	s.mu.Unlock()
 }

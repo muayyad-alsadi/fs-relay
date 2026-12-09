@@ -205,6 +205,12 @@ M1 surface, which is also what `tar` needs: `lookup`, `getattr`, `setattr`, `acc
 
 `rename` follows `rename(2)`: a file replaces a file, a directory replaces an empty directory, and the other pairings fail with `EISDIR`, `ENOTDIR` or `ENOTEMPTY`. `RENAME_NOREPLACE` is honored. `RENAME_EXCHANGE` and `RENAME_WHITEOUT` fail with `EINVAL`.
 
+`resolve` is for path-based clients, such as the libfuse 2 high-level API, older Python bindings like fusepy, and FSKit. `fs-relay-bind` is inode-based and does not send it. The call carries `paths`, relative to the namespace root, and `with_parents`. It turns up to 32 paths into inodes in one call, where a path-based client would otherwise send one `lookup` per component.
+
+- Validation. The call has at least one and at most 32 paths. A path has no leading or trailing slash, no empty, `.` or `..` component, and no NUL. Any invalid path fails the whole call with `EINVAL`, and so does a set of paths with more than 32 distinct prefixes. Duplicate paths count once.
+- Walk. The server sorts the paths in byte order and visits each distinct prefix once, shortest first, with one `lstat`. A symlink is never followed, so a path below one is treated as missing. The walk stops at the first missing prefix of a path.
+- Result. `paths` and `inodes` are parallel and sorted in byte order. They list each requested path that exists. With `with_parents` they also list every existing ancestor. Each inode is the one `lookup` returns for that name. `not_found` lists the shortest missing prefix of each path that has one. A missing path is not an error. No attributes are returned; the caller uses `getattr` with the inode.
+
 `getlk`, `setlk` and `setlkw` carry `owner`, `lock`, `offset`, `size`, `pid` and, for `flock`, the flag bit. `lock` is `F_RDLCK`, `F_WRLCK` or `F_UNLCK`. `offset` is the first byte and `size` the length; a size of all ones means to the end of the file. `getlk` returns a `lock` table with type, start, end and pid, or `F_UNLCK` when the range is clear.
 
 ## Coherence
@@ -245,6 +251,16 @@ Built. The server's table is the authority for POSIX byte-range locks.
 
 This is what SQLite's rollback journal needs (SHARED, RESERVED and EXCLUSIVE byte ranges). WAL needs shared memory between processes and is not a goal.
 
+## macOS client
+
+`fs-relay-bind` runs on macOS through the macFUSE kernel extension. The server stays on Linux. `docs/howto-macos.md` is the install guide.
+
+- Locks. On macFUSE 5.5.0 or newer, `fcntl` and `flock` locks reach the server and are shared with every other mount of the namespace, as on Linux. Before that, or when the kernel offers no lock capability, a lock is held by that Mac only, and the mount prints one warning at start. Timed locks and PID-filtered lock queries are not supported.
+- Coherence. If the cache notification does nothing on this bridge, a change from another mount shows within the 1s attribute and entry timeout.
+- Finder files. The mount passes `noappledouble`. `._*` and `.DS_Store` files are refused and never reach the server.
+- `statfs` is answered on the Mac from a 1s cache.
+- Large reads use one buffer copy, since macOS has no `splice(2)`. Extended attributes are off, as on Linux.
+
 ## Packages
 
 - `cmd/fs-relay`: flags, `update`/`version`/`help` subcommands and `-update`, 12-hour cached release check in the background on startup and synchronously on `version`/`-version` (development builds and `FS_RELAY_NO_UPDATE_CHECK` skip it), HTTP decode and encode, the raw connection, calls `internal/local`.
@@ -267,7 +283,7 @@ The runs on record are a local directory, kvfs, s3fs, and NFS through FUSE, plus
 
 ## Out of scope
 
-Hardlinks (`ansible.tar` has none), extended attributes, ACLs, device nodes, FUSE 2, Windows, macOS, accounts, TLS, a durable inode map, WAL.
+Hardlinks (`ansible.tar` has none), extended attributes, ACLs, device nodes, FUSE 2, Windows, a macOS server, accounts, TLS, a durable inode map, WAL.
 
 ## Vocabulary
 

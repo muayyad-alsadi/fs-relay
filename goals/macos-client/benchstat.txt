@@ -1,0 +1,91 @@
+goos: linux
+goarch: amd64
+pkg: fs-relay/cmd/fs-relay-bind
+cpu: 13th Gen Intel(R) Core(TM) i7-1365U
+                               │ goals/macos-client/baseline-bench.txt │ goals/macos-client/branch-bench.txt  │
+                               │                sec/op                 │    sec/op     vs base                │
+Route/below/read/splice-12                                1.870n ± 13%   1.020n ±  5%  -45.43% (p=0.000 n=10)
+Route/inside/read/splice-12                               3.497n ± 60%   2.888n ± 11%        ~ (p=0.063 n=10)
+Route/above/read/splice-12                                1.521n ± 16%   1.057n ± 19%  -30.54% (p=0.000 n=10)
+Route/below/write/splice-12                               2.528n ± 50%   1.069n ± 15%  -57.74% (p=0.000 n=10)
+Route/inside/write/splice-12                              4.665n ± 29%   2.388n ± 21%  -48.82% (p=0.000 n=10)
+Route/above/write/splice-12                               2.762n ± 50%   1.480n ± 52%  -46.42% (p=0.001 n=10)
+Route/below/read/nosplice-12                              2.432n ± 50%   1.024n ± 14%  -57.90% (p=0.000 n=10)
+Route/inside/read/nosplice-12                             2.444n ± 50%   3.627n ± 10%  +48.40% (p=0.009 n=10)
+Route/above/read/nosplice-12                              1.586n ± 52%   1.165n ± 27%  -26.49% (p=0.000 n=10)
+Route/below/write/nosplice-12                             2.333n ± 28%   1.133n ± 17%  -51.40% (p=0.000 n=10)
+Route/inside/write/nosplice-12                            2.535n ± 31%   2.050n ±  5%  -19.15% (p=0.000 n=10)
+Route/above/write/nosplice-12                             1.518n ± 10%   1.193n ± 36%  -21.47% (p=0.023 n=10)
+geomean                                                   2.343n         1.510n        -35.55%
+
+                               │ goals/macos-client/baseline-bench.txt │ goals/macos-client/branch-bench.txt │
+                               │                 B/op                  │    B/op     vs base                 │
+Route/below/read/splice-12                                0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/inside/read/splice-12                               0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/above/read/splice-12                                0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/below/write/splice-12                               0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/inside/write/splice-12                              0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/above/write/splice-12                               0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/below/read/nosplice-12                              0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/inside/read/nosplice-12                             0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/above/read/nosplice-12                              0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/below/write/nosplice-12                             0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/inside/write/nosplice-12                            0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/above/write/nosplice-12                             0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+geomean                                                              ²               +0.00%                ²
+¹ all samples are equal
+² summaries must be >0 to compute geomean
+
+                               │ goals/macos-client/baseline-bench.txt │ goals/macos-client/branch-bench.txt │
+                               │               allocs/op               │ allocs/op   vs base                 │
+Route/below/read/splice-12                                0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/inside/read/splice-12                               0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/above/read/splice-12                                0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/below/write/splice-12                               0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/inside/write/splice-12                              0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/above/write/splice-12                               0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/below/read/nosplice-12                              0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/inside/read/nosplice-12                             0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/above/read/nosplice-12                              0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/below/write/nosplice-12                             0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/inside/write/nosplice-12                            0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/above/write/nosplice-12                             0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+geomean                                                              ²               +0.00%                ²
+¹ all samples are equal
+² summaries must be >0 to compute geomean
+
+pkg: fs-relay/internal/local
+          │ goals/macos-client/baseline-bench.txt │ goals/macos-client/branch-bench.txt │
+          │                sec/op                 │   sec/op     vs base                │
+Lookup-12                            151.8µ ± 18%   105.3µ ± 7%  -30.61% (p=0.000 n=10)
+
+          │ goals/macos-client/baseline-bench.txt │ goals/macos-client/branch-bench.txt │
+          │                 B/op                  │      B/op        vs base            │
+Lookup-12                            12.03Ki ± 0%      12.03Ki ± 0%  ~ (p=1.000 n=10) ¹
+¹ all samples are equal
+
+          │ goals/macos-client/baseline-bench.txt │ goals/macos-client/branch-bench.txt │
+          │               allocs/op               │    allocs/op     vs base            │
+Lookup-12                              153.0 ± 0%        153.0 ± 0%  ~ (p=1.000 n=10) ¹
+¹ all samples are equal
+
+pkg: fs-relay/internal/wire
+                          │ goals/macos-client/baseline-bench.txt │ goals/macos-client/branch-bench.txt │
+                          │                sec/op                 │    sec/op     vs base               │
+ParamsRoundTrip/lookup-12                            2.926µ ± 32%   2.801µ ±  6%       ~ (p=0.631 n=10)
+ParamsRoundTrip/read-12                              2.947µ ± 62%   3.135µ ± 10%       ~ (p=0.739 n=10)
+geomean                                              2.936µ         2.963µ        +0.91%
+
+                          │ goals/macos-client/baseline-bench.txt │  goals/macos-client/branch-bench.txt  │
+                          │                 B/op                  │     B/op      vs base                 │
+ParamsRoundTrip/lookup-12                            1.047Ki ± 0%   1.047Ki ± 0%       ~ (p=1.000 n=10) ¹
+ParamsRoundTrip/read-12                              1.031Ki ± 0%   1.031Ki ± 0%       ~ (p=1.000 n=10) ¹
+geomean                                              1.039Ki        1.039Ki       +0.00%
+¹ all samples are equal
+
+                          │ goals/macos-client/baseline-bench.txt │ goals/macos-client/branch-bench.txt │
+                          │               allocs/op               │ allocs/op   vs base                 │
+ParamsRoundTrip/lookup-12                              10.00 ± 0%   10.00 ± 0%       ~ (p=1.000 n=10) ¹
+ParamsRoundTrip/read-12                                9.000 ± 0%   9.000 ± 0%       ~ (p=1.000 n=10) ¹
+geomean                                                9.487        9.487       +0.00%
+¹ all samples are equal

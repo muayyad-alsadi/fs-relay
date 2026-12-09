@@ -1,0 +1,8 @@
+{
+  "goal_slug": "macos-client",
+  "patch_id": "c1c666e0b92595a00e6c16fd852583abc77bb318",
+  "base_ref": "main",
+  "merge_base": "147f7a6440af915c38c552a27fcb5c2fc1e6a85d",
+  "recorded_at": "2026-12-09T11:51:20.573332514Z",
+  "certified_by": "gate-clean"
+}

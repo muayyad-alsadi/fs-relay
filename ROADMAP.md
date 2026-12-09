@@ -2,6 +2,7 @@
 
 ## Coming Next
 
+- macOS through FSKit, for Macs where a kernel extension is not wanted. Gate: a stable go-fuse v3, whose FSKit mount reports `ENOSYS` for cache notifications today, and the Mac notify result from check 4 of the macOS smoke list, which has not been run yet. Until then the 1 s attribute and entry timeout bounds how stale a Mac mount can be.
 - an HTTP interface so that we can run [duckdb httpfs core extension](https://duckdb.org/docs/2.0/core_extensions/httpfs/https) `SELECT max(column_a) FROM 'https://domain.tld/file.parquet';`
   - support range queries
   - use bearer token
@@ -76,7 +77,7 @@ Shared maps. `MAP_SHARED` on one mount is that mount's page cache. Another mount
 
 ## macOS
 
-Nothing in this tree runs on macOS yet. The mount and the server stop in different places.
+The mount client, `fs-relay-bind`, builds for macOS on Apple silicon and Intel, with cgo off, and ships as `fs-relay-macos-universal.zip`. The server does not run on macOS; it stops where the Server section below says. `docs/howto-macos.md` is the install guide. No Mac mount has been run yet; see the macOS client run record below.
 
 Last verified 2026-11-03, from source, on a Linux host. go-fuse is the pin in `go.mod`, v2.11.0. macFUSE notes are 5.1.0 (2025-10-30) and 5.5.0 (2026-10-17). `GOOS=darwin GOARCH=arm64 go build` was run for both commands. No Mac was available, so nothing was mounted.
 
@@ -97,7 +98,11 @@ libfuse3 on the macFUSE FSKit backend arrived in 5.1.0. 5.5.0 tracks libfuse 3.1
 
 go-fuse v2.11.0 still mounts on the macFUSE kernel extension without cgo. `fuse/mount_darwin.go` execs `mount_macfuse`, or `mount_osxfuse` if that is what is installed, and takes the device fd back over a socketpair. `fuse/request_darwin.go` negotiates minor 19 (`_OUR_MINOR_VERSION`), where the Linux file negotiates 28. `fuse/splice_darwin.go` turns splice off. A pure-Go mount on the kext, at that lower ABI, is the first thing to try. It was not run here.
 
-This tree does not reach that mount. `cmd/fs-relay-bind` imports `github.com/hanwen/go-fuse/v2/splice`, and that package is `//go:build linux`. The Darwin build stops there, before go-fuse's own mount code is linked. `ReadResultPipe` and the pipe resize live in the same Linux-only splice path. `copy_file_range` is protocol minor 28, past the minor this go-fuse advertises on Darwin and past macFUSE's published list, which stops at `FUSE_FALLOCATE`. On that ABI a copy arrives as a read and a write. Birth time, BSD flags, resource forks, and Finder's extended attributes sit outside this protocol. Extended attributes are already out of scope.
+The mount builds for `darwin/arm64` and `darwin/amd64` with cgo off. The splice package is not imported on Darwin, so the build reaches go-fuse's own mount code. A large read takes the buffer path, one copy from the socket into the reply, because macOS has no `splice(2)`. A write above the raw window uses the raw connection as on Linux. Release builds stitch the two builds into one universal binary and zip it. `fs-relay-bind update` on a Mac fetches that zip.
+
+Record locks. On macFUSE 5.5.0 or newer with the kernel extension, `fcntl` and `flock` locks reach the server, so a Mac mount and a Linux mount of one name exclude each other. Before 5.5.0, or when the kernel offers no lock capability, a lock is held by that Mac only, and the mount prints one warning at start. Timed locks and PID-filtered lock queries are not supported. go-fuse's own macOS notes say locks are unsupported on both bridges; that is out of date for the kernel extension. Whether FSKit forwards locks is not documented.
+
+Finder metadata and statfs. The mount passes `noappledouble`, so `._*` and `.DS_Store` files are refused and never reach the server, and `volname` carries the namespace name. macOS asks for `STATFS` continuously, so the mount answers it from a 1 s cache.
 
 Linking libfuse 3 or FUSE-T is the path that needs cgo. cgo drops a pure-Go static build and an easy cross-compile, and it forces macOS CI runners. That cost belongs to leaving go-fuse, not to the first mount on the kext.
 
@@ -115,7 +120,7 @@ A large read on Linux is spliced from the raw socket into a pipe, and go-fuse sp
 
 The read that remains is one copy, from the socket into the buffer handed back with `ReadResultData`. A pooled buffer keeps Go from copying again before the kernel copies. A large write is already one `writev` of the 16-byte header and the bytes FUSE placed in a buffer. FUSE-T copies once more, through NFS or SMB.
 
-`iosize`, which the Darwin mount helper already sets from `MaxWrite`, is the size the kernel asks for in one read. macOS readahead is weaker than Linux, so the mount's own readahead and the existing small-file prefetch carry more of the sequential read than they do on Linux. `-raw` stays off while the splice import does not build.
+`iosize`, which the Darwin mount helper already sets from `MaxWrite`, is the size the kernel asks for in one read. macOS readahead is weaker than Linux, so the mount's own readahead and the existing small-file prefetch carry more of the sequential read than they do on Linux. Large reads on a Mac use the buffer path. Raw writes work as on Linux.
 
 ### macOS: Server (`fs-relay`)
 
@@ -156,6 +161,19 @@ int sendfile(int fd, int s, off_t offset, off_t *len,
 If the header is a separate write ahead of `sendfile`, Darwin's coalesce flag is `TCP_NOPUSH` on the socket. This tree never sets `TCP_CORK`. Set `TCP_NOPUSH` before that header write and clear it after `sendfile`, or the header goes out as its own small segment.
 
 `copy_file_range(2)` has no range-shaped counterpart. `clonefile(2)` and `fclonefileat(2)`, since 10.12, make an APFS clone of a whole file at a new path on the same volume. The destination must not exist, and a cross-volume clone returns `EXDEV`. `copyfilerange` writes a byte count into an existing handle at `offset_out`. `copyfile(3)` with `COPYFILE_CLONE` is that same whole-file clone, and otherwise copies in user space. A Darwin server copies the range.
+
+### macOS client run
+
+Recorded 2026-12-09.
+
+- Built and unit-tested on Linux only. The Darwin builds (`darwin/arm64`, `darwin/amd64`, cgo off) compile and the platform-neutral tests pass. No Mac mount has been run: not the kernel extension approval, not a mount, not locks across a Mac and a Linux mount, not Finder, not `fs-relay-bind update` from a previous release.
+- The checks still to run on a Mac are in the README smoke check. Check 4 (does a change from a Linux mount reach the Mac sooner than 1 s, and did the cache notification take effect) decides the FSKit gate under Coming Next.
+- Linux non-regression, `main` at `147f7a6` against the branch at `76cb034`, on one 12-CPU Linux host (kernel 7.3.8):
+  - The Linux client's hot functions call the same functions with the same inlining. `node.Lookup`, `node.Statfs`, and `handle.Read` came out 56 to 81 bytes smaller. The others are the same size.
+  - Micro-benchmarks, 10 runs, benchstat: `lookup` and `read` message round trips use the same allocations and bytes as `main`, with time inside the noise. Server `lookup` is no slower.
+  - Real FUSE mount over loopback, 7 alternating runs each, median: 1 GiB sequential read 4.98 s on `main` and 4.82 s on the branch; 256 MiB write with fsync 2.50 s and 2.38 s; find and cat of 5,000 small files 2.35 s and 2.44 s; stat of 2,000 deep paths 2.00 s and 1.86 s. Every difference is inside the run-to-run spread of about 0.5 s. The server's page cache stayed warm, because dropping it needs root.
+  - The DuckDB comparison in `Benchmark.md` was not rerun. It needs two machines and the taxi dataset. The README numbers are unchanged.
+- `resolve`: one 32-component path costs 135 µs against 2.79 ms for 32 `lookup` calls on the same tree.
 
 ## Tried and dismissed
 

@@ -1,19 +1,19 @@
 package main
 
 import (
-	"archive/tar"
+	"archive/zip"
 	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
+	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -38,18 +38,11 @@ func TestBindSubcommands(t *testing.T) {
 }
 
 func TestRunBindSelfUpdateClientOnly(t *testing.T) {
-	var tarBuf bytes.Buffer
-	gz := gzip.NewWriter(&tarBuf)
-	tw := tar.NewWriter(gz)
 	wantBody := []byte("standalone-updated-bind-binary")
-	_ = tw.WriteHeader(&tar.Header{Name: "fs-relay-bind", Mode: 0o755, Size: int64(len(wantBody))})
-	_, _ = tw.Write(wantBody)
-	_ = tw.Close()
-	_ = gz.Close()
-	tarBytes := tarBuf.Bytes()
-	sum := sha256.Sum256(tarBytes)
+	archive := buildBindReleaseArchive(t, wantBody)
+	sum := sha256.Sum256(archive)
 	digest := "sha256:" + hex.EncodeToString(sum[:])
-	tarName := "fs-relay-" + runtime.GOOS + "-" + runtime.GOARCH + ".tar.gz"
+	tarName := bindAssetName()
 
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -62,7 +55,7 @@ func TestRunBindSelfUpdateClientOnly(t *testing.T) {
 				},
 			})
 		case "/" + tarName:
-			_, _ = w.Write(tarBytes)
+			_, _ = w.Write(archive)
 		default:
 			http.NotFound(w, r)
 		}
@@ -93,5 +86,133 @@ func TestRunBindSelfUpdateClientOnly(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "Updated fs-relay-bind v0.1.2 -> v0.2.0") {
 		t.Fatalf("missing upgrade output in %q", out.String())
+	}
+}
+
+// bindZipEntry describes one entry of a zip built by buildBindZip. When size
+// is set, the body is that many zero bytes and body is ignored.
+type bindZipEntry struct {
+	name string
+	mode fs.FileMode
+	body string
+	size int64
+}
+
+func buildBindZip(t *testing.T, entries []bindZipEntry) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, e := range entries {
+		hdr := &zip.FileHeader{Name: e.name, Method: zip.Deflate}
+		hdr.SetMode(e.mode)
+		w, err := zw.CreateHeader(hdr)
+		if err != nil {
+			t.Fatalf("CreateHeader(%q): %v", e.name, err)
+		}
+		if err := writeBindZipBody(w, e); err != nil {
+			t.Fatalf("write %q: %v", e.name, err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("close zip: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func writeBindZipBody(w io.Writer, e bindZipEntry) error {
+	if e.size == 0 {
+		_, err := io.WriteString(w, e.body)
+		return err
+	}
+	zeros := make([]byte, 1<<20)
+	for left := e.size; left > 0; {
+		n := min(left, int64(len(zeros)))
+		if _, err := w.Write(zeros[:n]); err != nil {
+			return err
+		}
+		left -= n
+	}
+	return nil
+}
+
+func TestExtractBindBinaryZip(t *testing.T) {
+	wantBody := "zip-bound-bind-binary"
+	tests := []struct {
+		name    string
+		entries []bindZipEntry
+		want    string
+		wantErr bool
+	}{
+		{
+			name:    "binary only",
+			entries: []bindZipEntry{{name: "fs-relay-bind", mode: 0o755, body: wantBody}},
+			want:    wantBody,
+		},
+		{
+			name: "other files are ignored",
+			entries: []bindZipEntry{
+				{name: "README", mode: 0o644, body: "hello"},
+				{name: "fs-relay-bind", mode: 0o755, body: wantBody},
+			},
+			want: wantBody,
+		},
+		{
+			name:    "entry mode is not required to be 0755",
+			entries: []bindZipEntry{{name: "fs-relay-bind", mode: 0o600, body: wantBody}},
+			want:    wantBody,
+		},
+		{
+			name:    "dotdot path rejected",
+			entries: []bindZipEntry{{name: "../fs-relay-bind", mode: 0o755, body: wantBody}},
+			wantErr: true,
+		},
+		{
+			name:    "subdirectory path rejected",
+			entries: []bindZipEntry{{name: "bin/fs-relay-bind", mode: 0o755, body: wantBody}},
+			wantErr: true,
+		},
+		{
+			name:    "directory entry rejected",
+			entries: []bindZipEntry{{name: "fs-relay-bind/", mode: fs.ModeDir | 0o755}},
+			wantErr: true,
+		},
+		{
+			name:    "symlink rejected",
+			entries: []bindZipEntry{{name: "fs-relay-bind", mode: fs.ModeSymlink | 0o777, body: "/etc/passwd"}},
+			wantErr: true,
+		},
+		{
+			name:    "oversized entry rejected",
+			entries: []bindZipEntry{{name: "fs-relay-bind", mode: 0o755, size: bindUpdateMaxBytes + 1}},
+			wantErr: true,
+		},
+		{
+			name:    "zip without fs-relay-bind rejected",
+			entries: []bindZipEntry{{name: "README", mode: 0o644, body: "hello"}},
+			wantErr: true,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := extractBindBinaryZip(buildBindZip(t, tc.entries))
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("extractBindBinaryZip: want error, got %q", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("extractBindBinaryZip: %v", err)
+			}
+			if string(got) != tc.want {
+				t.Fatalf("extractBindBinaryZip = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestExtractBindBinaryZipRejectsNonZip(t *testing.T) {
+	if _, err := extractBindBinaryZip([]byte("not a zip archive")); err == nil {
+		t.Fatal("extractBindBinaryZip(non-zip): want error")
 	}
 }

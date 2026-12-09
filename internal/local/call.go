@@ -10,6 +10,7 @@ type op func(context.Context, *Tree, wire.Params) (wire.Result, error)
 
 var operations = map[string]op{
 	wire.Lookup:        lookup,
+	wire.Resolve:       resolve,
 	wire.Getattr:       getattr,
 	wire.Setattr:       setattr,
 	wire.Access:        access,

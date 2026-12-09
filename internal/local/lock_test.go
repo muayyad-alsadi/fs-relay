@@ -198,6 +198,32 @@ func TestLockReleaseDropsByHandle(t *testing.T) {
 	call(t, tr, wire.Setlk, lp(ino, 0, "B", 2, wire.LockWrite, 100, 1))
 }
 
+// An owner that already unlocked its range is released again with Fh == 0,
+// as the mount does when a handle closes. The release must be a no-op.
+func TestLockUnlockThenReleaseOwner(t *testing.T) {
+	tests := []struct {
+		name  string
+		typ   uint32
+		start uint64
+		size  uint64
+	}{
+		{"read range", wire.LockRead, 100, 10},
+		{"write range", wire.LockWrite, 100, 10},
+		{"pending byte", wire.LockWrite, pendingByte, 1},
+		{"shared range", wire.LockRead, sharedStart, 510},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tr, _ := newTree(t)
+			ino, fh := lockFile(t, tr, "a")
+			call(t, tr, wire.Setlk, lp(ino, fh, "A", 1, tt.typ, tt.start, tt.size))
+			call(t, tr, wire.Setlk, lp(ino, fh, "A", 1, wire.LockUnlock, tt.start, tt.size))
+			call(t, tr, wire.Release, wire.Params{Namespace: "demo", Inode: ino, Client: "A", Owner: 1})
+			call(t, tr, wire.Setlk, lp(ino, fh, "B", 2, wire.LockWrite, tt.start, tt.size))
+		})
+	}
+}
+
 func TestLockReleaseClient(t *testing.T) {
 	tr, _ := newTree(t)
 	ino, fh := lockFile(t, tr, "a")

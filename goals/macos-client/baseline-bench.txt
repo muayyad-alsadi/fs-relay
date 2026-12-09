@@ -1,0 +1,169 @@
+# baseline at 1bbf67e
+goos: linux
+goarch: amd64
+pkg: fs-relay/cmd/fs-relay-bind
+cpu: 13th Gen Intel(R) Core(TM) i7-1365U
+BenchmarkRoute/below/read/splice-12         	794270287	         1.672 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/read/splice-12         	772093795	         2.068 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/read/splice-12         	593719615	         1.778 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/read/splice-12         	564137734	         2.303 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/read/splice-12         	682958976	         1.721 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/read/splice-12         	735464661	         1.905 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/read/splice-12         	815784266	         2.120 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/read/splice-12         	613151510	         1.916 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/read/splice-12         	707472334	         1.835 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/read/splice-12         	784639792	         1.607 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/read/splice-12        	383510853	         2.671 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/read/splice-12        	486538033	         4.064 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/read/splice-12        	258935032	         6.519 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/read/splice-12        	321239283	         3.282 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/read/splice-12        	493759386	         2.713 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/read/splice-12        	227495557	         5.590 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/read/splice-12        	325151448	         4.028 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/read/splice-12        	320359554	         3.210 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/read/splice-12        	307352499	         3.712 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/read/splice-12        	447167017	         2.616 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/read/splice-12         	705722236	         1.759 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/read/splice-12         	754555885	         1.590 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/read/splice-12         	832070406	         1.489 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/read/splice-12         	811426068	         1.505 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/read/splice-12         	777847010	         1.502 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/read/splice-12         	817388834	         1.509 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/read/splice-12         	725022078	         1.506 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/read/splice-12         	825459940	         1.533 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/read/splice-12         	694999984	         1.764 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/read/splice-12         	603802023	         1.663 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/write/splice-12        	564810014	         2.085 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/write/splice-12        	707217338	         1.753 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/write/splice-12        	516540310	         2.102 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/write/splice-12        	498207786	         2.778 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/write/splice-12        	572602526	         2.279 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/write/splice-12        	371576944	         3.010 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/write/splice-12        	471315484	         2.133 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/write/splice-12        	636790663	         3.802 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/write/splice-12        	100000000	        11.60 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/write/splice-12        	362584815	         2.843 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/write/splice-12       	404759814	         2.474 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/write/splice-12       	360071080	         3.990 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/write/splice-12       	303324181	         3.300 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/write/splice-12       	234328639	         4.643 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/write/splice-12       	291846637	         4.744 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/write/splice-12       	326005098	         4.688 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/write/splice-12       	252246390	         5.032 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/write/splice-12       	213206479	         5.089 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/write/splice-12       	578788390	         3.440 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/write/splice-12       	247367953	         5.500 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/write/splice-12        	474853986	         2.696 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/write/splice-12        	763102677	         2.149 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/write/splice-12        	633638127	         1.961 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/write/splice-12        	514136589	         2.449 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/write/splice-12        	554356972	         2.646 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/write/splice-12        	409286187	         4.147 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/write/splice-12        	325157487	         3.515 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/write/splice-12        	498986653	         2.827 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/write/splice-12        	285686097	         5.199 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/write/splice-12        	453276367	         2.966 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/read/nosplice-12       	534659746	         2.215 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/read/nosplice-12       	496444896	         3.639 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/read/nosplice-12       	491690521	         2.650 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/read/nosplice-12       	402491764	         4.990 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/read/nosplice-12       	541523034	         2.533 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/read/nosplice-12       	487506601	         2.469 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/read/nosplice-12       	420670402	         2.396 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/read/nosplice-12       	753535674	         2.072 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/read/nosplice-12       	802444856	         1.643 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/read/nosplice-12       	715259586	         1.613 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/read/nosplice-12      	544545216	         1.875 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/read/nosplice-12      	661944541	         1.856 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/read/nosplice-12      	601519209	         2.322 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/read/nosplice-12      	687743640	         2.947 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/read/nosplice-12      	459452425	         3.669 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/read/nosplice-12      	479381420	         2.496 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/read/nosplice-12      	275351668	         5.308 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/read/nosplice-12      	564240322	         2.425 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/read/nosplice-12      	494516748	         2.463 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/read/nosplice-12      	679824804	         1.794 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/read/nosplice-12       	784145144	         1.506 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/read/nosplice-12       	815646081	         1.480 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/read/nosplice-12       	738006013	         2.090 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/read/nosplice-12       	866190428	         1.636 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/read/nosplice-12       	759762972	         1.598 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/read/nosplice-12       	793511472	         1.565 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/read/nosplice-12       	737560140	         1.573 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/read/nosplice-12       	711650502	         1.533 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/read/nosplice-12       	946504160	         2.412 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/read/nosplice-12       	371818466	         3.031 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/write/nosplice-12      	401652666	         2.533 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/write/nosplice-12      	758124592	         2.317 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/write/nosplice-12      	551851857	         2.044 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/write/nosplice-12      	450046912	         2.979 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/write/nosplice-12      	471924513	         2.920 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/write/nosplice-12      	371642876	         3.350 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/write/nosplice-12      	470852380	         2.348 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/write/nosplice-12      	489993571	         2.316 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/write/nosplice-12      	567368042	         1.785 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/below/write/nosplice-12      	660816141	         1.581 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/write/nosplice-12     	453773732	         2.288 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/write/nosplice-12     	416397715	         2.473 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/write/nosplice-12     	477174687	         2.450 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/write/nosplice-12     	474002830	         2.145 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/write/nosplice-12     	525107420	         3.311 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/write/nosplice-12     	309856522	         3.770 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/write/nosplice-12     	545926041	         2.605 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/write/nosplice-12     	485814693	         2.199 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/write/nosplice-12     	417621613	         3.166 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/inside/write/nosplice-12     	398565700	         2.598 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/write/nosplice-12      	837783867	         1.430 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/write/nosplice-12      	746892372	         2.433 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/write/nosplice-12      	806350656	         1.523 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/write/nosplice-12      	775553097	         1.589 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/write/nosplice-12      	872599886	         1.366 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/write/nosplice-12      	704043667	         1.654 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/write/nosplice-12      	801979622	         1.586 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/write/nosplice-12      	839833168	         1.309 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/write/nosplice-12      	819412274	         1.514 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRoute/above/write/nosplice-12      	768760912	         1.420 ns/op	       0 B/op	       0 allocs/op
+PASS
+ok  	fs-relay/cmd/fs-relay-bind	220.152s
+goos: linux
+goarch: amd64
+pkg: fs-relay/internal/wire
+cpu: 13th Gen Intel(R) Core(TM) i7-1365U
+BenchmarkParamsRoundTrip/lookup-12         	  400981	      3580 ns/op	    1072 B/op	      10 allocs/op
+BenchmarkParamsRoundTrip/lookup-12         	  372516	      3224 ns/op	    1072 B/op	      10 allocs/op
+BenchmarkParamsRoundTrip/lookup-12         	  474170	      2575 ns/op	    1072 B/op	      10 allocs/op
+BenchmarkParamsRoundTrip/lookup-12         	  474002	      2546 ns/op	    1072 B/op	      10 allocs/op
+BenchmarkParamsRoundTrip/lookup-12         	  470070	      2483 ns/op	    1072 B/op	      10 allocs/op
+BenchmarkParamsRoundTrip/lookup-12         	  416311	      2574 ns/op	    1072 B/op	      10 allocs/op
+BenchmarkParamsRoundTrip/lookup-12         	  481820	      2826 ns/op	    1072 B/op	      10 allocs/op
+BenchmarkParamsRoundTrip/lookup-12         	  359274	      3025 ns/op	    1072 B/op	      10 allocs/op
+BenchmarkParamsRoundTrip/lookup-12         	  281004	      4027 ns/op	    1072 B/op	      10 allocs/op
+BenchmarkParamsRoundTrip/lookup-12         	  312241	      3855 ns/op	    1072 B/op	      10 allocs/op
+BenchmarkParamsRoundTrip/read-12           	  280545	      4763 ns/op	    1056 B/op	       9 allocs/op
+BenchmarkParamsRoundTrip/read-12           	  298452	      6678 ns/op	    1056 B/op	       9 allocs/op
+BenchmarkParamsRoundTrip/read-12           	  410829	      2883 ns/op	    1056 B/op	       9 allocs/op
+BenchmarkParamsRoundTrip/read-12           	  392834	      2870 ns/op	    1056 B/op	       9 allocs/op
+BenchmarkParamsRoundTrip/read-12           	  455827	      3207 ns/op	    1056 B/op	       9 allocs/op
+BenchmarkParamsRoundTrip/read-12           	  487645	      2612 ns/op	    1056 B/op	       9 allocs/op
+BenchmarkParamsRoundTrip/read-12           	  408090	      2546 ns/op	    1056 B/op	       9 allocs/op
+BenchmarkParamsRoundTrip/read-12           	  514461	      2584 ns/op	    1056 B/op	       9 allocs/op
+BenchmarkParamsRoundTrip/read-12           	  451834	      3011 ns/op	    1056 B/op	       9 allocs/op
+BenchmarkParamsRoundTrip/read-12           	  248274	      4432 ns/op	    1056 B/op	       9 allocs/op
+PASS
+ok  	fs-relay/internal/wire	32.092s
+goos: linux
+goarch: amd64
+pkg: fs-relay/internal/local
+cpu: 13th Gen Intel(R) Core(TM) i7-1365U
+BenchmarkLookup-12    	    6800	    167324 ns/op	   12320 B/op	     153 allocs/op
+BenchmarkLookup-12    	    3720	    355122 ns/op	   12320 B/op	     153 allocs/op
+BenchmarkLookup-12    	    7586	    178549 ns/op	   12320 B/op	     153 allocs/op
+BenchmarkLookup-12    	    7932	    143417 ns/op	   12320 B/op	     153 allocs/op
+BenchmarkLookup-12    	    7293	    137550 ns/op	   12320 B/op	     153 allocs/op
+BenchmarkLookup-12    	    6999	    155929 ns/op	   12320 B/op	     153 allocs/op
+BenchmarkLookup-12    	    9889	    156075 ns/op	   12320 B/op	     153 allocs/op
+BenchmarkLookup-12    	    7099	    147593 ns/op	   12320 B/op	     153 allocs/op
+BenchmarkLookup-12    	    9770	    128406 ns/op	   12320 B/op	     153 allocs/op
+BenchmarkLookup-12    	   12210	    117174 ns/op	   12320 B/op	     153 allocs/op
+PASS
+ok  	fs-relay/internal/local	17.425s

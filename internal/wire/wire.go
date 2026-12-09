@@ -38,7 +38,12 @@ const (
 
 // Method names are the go-fuse methods, lowercased.
 const (
-	Lookup        = "lookup"
+	Lookup = "lookup"
+	// Resolve turns relative paths into inodes in one call. It is for
+	// path-based clients, such as the libfuse 2 high-level API, older Python
+	// bindings like fusepy, and FSKit. fs-relay-bind is inode-based and uses
+	// lookup.
+	Resolve       = "resolve"
 	Getattr       = "getattr"
 	Setattr       = "setattr"
 	Access        = "access"
@@ -133,6 +138,10 @@ type Params struct {
 	Owner     uint64
 	Pid       uint32
 	Lock      uint32
+	// Paths and WithParents are for resolve. Paths are relative, with no
+	// leading or trailing slash. WithParents also returns existing ancestors.
+	Paths       []string
+	WithParents bool
 }
 
 // Blob is one whole small file returned by reads.
@@ -160,6 +169,11 @@ type Result struct {
 	Blobs    []Blob
 	Listings []Listing
 	Lock     *Lock
+	// Paths, Inodes and NotFound answer resolve. Paths and Inodes are parallel
+	// and sorted in byte order. NotFound holds the shortest missing prefixes.
+	Paths    []string
+	Inodes   []uint64
+	NotFound []string
 }
 
 // Lock is the answer to getlk. A free range reports Type F_UNLCK.
