@@ -10,7 +10,7 @@ import (
 )
 
 func TestBindInstallPaths(t *testing.T) {
-	dir := t.TempDir()
+	dir := realTempDir(t)
 	bin := filepath.Join(dir, "fs-relay-bind")
 	link := filepath.Join(dir, "link-to-bind")
 	if err := os.WriteFile(bin, []byte("x"), 0o755); err != nil {
@@ -53,7 +53,7 @@ func TestBindUpdateReadOnlyDirAsksForSudo(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("directory permission bits do not apply to root")
 	}
-	dir := t.TempDir()
+	dir := realTempDir(t)
 	bin := filepath.Join(dir, "fs-relay-bind")
 	if err := os.WriteFile(bin, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
@@ -78,4 +78,16 @@ func TestBindUpdateReadOnlyDirAsksForSudo(t *testing.T) {
 	if err := runBindSelfUpdate(context.Background(), cfg); err == nil || err.Error() != want {
 		t.Fatalf("runBindSelfUpdate err = %v, want %q", err, want)
 	}
+}
+
+// realTempDir returns t.TempDir with symlinks resolved. On macOS the temp
+// directory is under /var, a link to /private/var, and installPaths reports
+// the resolved directory.
+func realTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
