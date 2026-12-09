@@ -5,7 +5,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
+
+	flatbuffers "github.com/google/flatbuffers/go"
 )
 
 func TestGoldenReaddir(t *testing.T) {
@@ -297,5 +300,55 @@ func TestResolveRoundTrip(t *testing.T) {
 	}
 	if !slices.Equal(got.Paths, want.Paths) || !slices.Equal(got.Inodes, want.Inodes) || !slices.Equal(got.NotFound, want.NotFound) {
 		t.Fatalf("decoded %+v", got)
+	}
+}
+
+// sharedPaths builds a request whose Paths vector has n offsets to one string
+// of size bytes, the shape that makes a decoder copy n*size bytes.
+func sharedPaths(t *testing.T, n, size int) []byte {
+	t.Helper()
+	b := flatbuffers.NewBuilder(size + 8*n)
+	s := b.CreateString(strings.Repeat("a", size))
+	FbParamsStartPathsVector(b, n)
+	for range n {
+		b.PrependUOffsetT(s)
+	}
+	vec := b.EndVector(n)
+	FbParamsStart(b)
+	FbParamsAddPaths(b, vec)
+	params := FbParamsEnd(b)
+	FbEnvelopeStart(b)
+	FbEnvelopeAddParams(b, params)
+	b.FinishWithFileIdentifier(FbEnvelopeEnd(b), []byte(fbID))
+	return b.FinishedBytes()
+}
+
+func TestDecodePathVectorBounds(t *testing.T) {
+	cases := []struct {
+		name    string
+		n, size int
+		ok      bool
+	}{
+		{"few short", 3, 5, true},
+		{"duplicates over distinct limit", MaxReads + 1, 1, true},
+		{"at count limit", MaxPathVector, 1, true},
+		{"over count limit", MaxPathVector + 1, 1, false},
+		{"shared long string", 60000, 512 << 10, false},
+		{"over total bytes", 2, MaxPathBytes, false},
+		{"one path at byte limit", 1, MaxPathBytes, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := DecodeRequestBuffer(sharedPaths(t, tc.n, tc.size))
+			if tc.ok {
+				if err != nil || len(req.Params.Paths) != tc.n {
+					t.Fatalf("got %d paths, err %v", len(req.Params.Paths), err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrParams) {
+				t.Fatalf("err %v, want ErrParams", err)
+			}
+		})
 	}
 }

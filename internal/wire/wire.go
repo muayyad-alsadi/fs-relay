@@ -28,6 +28,12 @@ const (
 	// MaxReads and MaxPrefetch bound one reads call: a window of small files.
 	MaxReads    = 32
 	MaxPrefetch = 64 << 10
+	// MaxPathVector and MaxPathBytes bound a decoded vector of paths: four
+	// times the distinct paths a resolve accepts, so duplicates still reach
+	// the handler, and a path of up to 4096 bytes each. Entries of a vector
+	// may share one string on the wire, so the decoder checks both.
+	MaxPathVector = 4 * MaxReads
+	MaxPathBytes  = MaxPathVector * 4096
 	// Heartbeat is how often a live stream is touched so a quiet peer is noticed.
 	Heartbeat = 2 * time.Second
 	// MissedHeartbeats is how many intervals a mount waits before the stream is stalled.

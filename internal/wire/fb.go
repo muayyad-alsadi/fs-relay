@@ -302,12 +302,20 @@ func decodeFBRequest(buf []byte) (Request, error) {
 	}
 	req := Request{ID: env.Id(), Method: string(env.Method())}
 	if p := env.Params(new(FbParams)); p != nil {
-		req.Params = paramsFrom(p)
+		params, err := paramsFrom(p)
+		if err != nil {
+			return Request{}, err
+		}
+		req.Params = params
 	}
 	return req, nil
 }
 
-func paramsFrom(p *FbParams) Params {
+func paramsFrom(p *FbParams) (Params, error) {
+	paths, err := stringsFrom("paths", p.PathsLength(), p.Paths)
+	if err != nil {
+		return Params{}, err
+	}
 	return Params{
 		Namespace:   string(p.Namespace()),
 		Inode:       p.Inode(),
@@ -334,20 +342,31 @@ func paramsFrom(p *FbParams) Params {
 		Owner:       p.Owner(),
 		Pid:         p.Pid(),
 		Lock:        p.Lock(),
-		Paths:       stringsFrom(p.PathsLength(), p.Paths),
+		Paths:       paths,
 		WithParents: p.WithParents(),
-	}
+	}, nil
 }
 
-func stringsFrom(n int, at func(int) []byte) []string {
+// stringsFrom copies a vector of strings. A FlatBuffers vector holds offsets,
+// so many entries may point at one long string; the count and the total bytes
+// are checked before anything is copied.
+func stringsFrom(what string, n int, at func(int) []byte) ([]string, error) {
 	if n == 0 {
-		return nil
+		return nil, nil
+	}
+	if n > MaxPathVector {
+		return nil, fmt.Errorf("%s: %d entries, at most %d: %w", what, n, MaxPathVector, ErrParams)
 	}
 	out := make([]string, n)
+	total := 0
 	for i := range out {
-		out[i] = string(at(i))
+		b := at(i)
+		if total += len(b); total > MaxPathBytes {
+			return nil, fmt.Errorf("%s: more than %d bytes: %w", what, MaxPathBytes, ErrParams)
+		}
+		out[i] = string(b)
 	}
-	return out
+	return out, nil
 }
 
 func uint64sFrom(n int, at func(int) uint64) []uint64 {
@@ -368,7 +387,10 @@ func decodeFBReply(buf []byte) (Reply, error) {
 	}
 	rp := Reply{ID: env.Id(), Client: string(env.Client()), Fault: string(env.Fault()), Release: string(env.Release())}
 	if res := env.Result(new(FbResult)); res != nil {
-		got := resultFrom(res)
+		got, err := resultFrom(res)
+		if err != nil {
+			return Reply{}, err
+		}
 		rp.Result = &got
 	}
 	if e := env.Failure(new(FbFailure)); e != nil {
@@ -380,7 +402,15 @@ func decodeFBReply(buf []byte) (Reply, error) {
 	return rp, nil
 }
 
-func resultFrom(res *FbResult) Result {
+func resultFrom(res *FbResult) (Result, error) {
+	paths, err := stringsFrom("paths", res.PathsLength(), res.Paths)
+	if err != nil {
+		return Result{}, err
+	}
+	notFound, err := stringsFrom("not found", res.NotFoundLength(), res.NotFound)
+	if err != nil {
+		return Result{}, err
+	}
 	out := Result{
 		Fh:       res.Fh(),
 		Data:     res.DataBytes(),
@@ -389,9 +419,9 @@ func resultFrom(res *FbResult) Result {
 		Entries:  direntsFrom(res),
 		Blobs:    blobsFrom(res),
 		Listings: listingsFrom(res),
-		Paths:    stringsFrom(res.PathsLength(), res.Paths),
+		Paths:    paths,
 		Inodes:   uint64sFrom(res.InodesLength(), res.Inodes),
-		NotFound: stringsFrom(res.NotFoundLength(), res.NotFound),
+		NotFound: notFound,
 	}
 	if a := res.Attr(new(FbAttr)); a != nil {
 		attr := attrFrom(a)
@@ -405,7 +435,7 @@ func resultFrom(res *FbResult) Result {
 		lock := lockFrom(l)
 		out.Lock = &lock
 	}
-	return out
+	return out, nil
 }
 
 func lockFrom(l *FbLock) Lock {
