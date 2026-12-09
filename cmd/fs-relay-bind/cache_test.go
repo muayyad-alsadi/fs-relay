@@ -46,3 +46,20 @@ func TestBlobStopsAtTheCap(t *testing.T) {
 		t.Fatal("stored past the cap")
 	}
 }
+
+func TestResyncDropsPrefetch(t *testing.T) {
+	k := newKernel()
+	k.rememberBlob(1, "a", 7, []byte("hi"))
+	k.rememberDir(4, []wire.Dirent{{Name: "a"}})
+	k.drop(wire.Change{})
+	if _, ok := k.blob(7, 0, 8); ok {
+		t.Fatal("blob survived a resync")
+	}
+	if _, ok := k.dir(4); ok {
+		t.Fatal("listing survived a resync")
+	}
+	k.rememberBlob(1, "b", 8, []byte("ok"))
+	if got, ok := k.blob(8, 0, 8); !ok || string(got) != "ok" || k.held != 2 {
+		t.Fatalf("after resync: blob %q %v, held %d", got, ok, k.held)
+	}
+}

@@ -44,10 +44,12 @@ func resolve(ctx context.Context, t *Tree, p wire.Params) (wire.Result, error) {
 }
 
 // sortedPaths validates every path and returns them in byte order, distinct.
-// The caller's slice is not changed. The limit counts the distinct prefixes the
-// walk would visit, so a duplicate costs nothing.
+// The caller's slice is not changed. The limit is the one public rule in
+// SPEC: at most MaxReads steps in all, where a step is one component of one
+// path and a duplicate path counts again. A client counts the same number
+// before it sends, so a call within the rule never reaches the decode bounds.
 func sortedPaths(in []string) ([]string, error) {
-	if len(in) == 0 || len(in) > wire.MaxPathVector {
+	if len(in) == 0 || !withinStepLimit(in) {
 		return nil, syscall.EINVAL
 	}
 	for _, path := range in {
@@ -57,28 +59,17 @@ func sortedPaths(in []string) ([]string, error) {
 	}
 	out := slices.Clone(in)
 	slices.Sort(out)
-	out = slices.Compact(out)
-	if !withinPrefixLimit(out) {
-		return nil, syscall.EINVAL
-	}
-	return out, nil
+	return slices.Compact(out), nil
 }
 
-// withinPrefixLimit reports whether the paths have at most MaxReads distinct
-// prefixes, counting those that do not exist.
-func withinPrefixLimit(paths []string) bool {
-	prefixes := make(map[string]struct{}, wire.MaxReads+1)
+// withinStepLimit reports whether the paths have at most MaxReads steps:
+// the slashes plus one, summed over every path, duplicates included.
+func withinStepLimit(paths []string) bool {
+	steps := 0
 	for _, path := range paths {
-		for off := 0; off < len(path); {
-			end := len(path)
-			if i := strings.IndexByte(path[off:], '/'); i >= 0 {
-				end = off + i
-			}
-			prefixes[path[:end]] = struct{}{}
-			if len(prefixes) > wire.MaxReads {
-				return false
-			}
-			off = end + 1
+		steps += strings.Count(path, "/") + 1
+		if steps > wire.MaxReads {
+			return false
 		}
 	}
 	return true

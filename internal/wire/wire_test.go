@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -355,6 +356,50 @@ func TestDecodePathVectorBounds(t *testing.T) {
 			}
 			if !errors.Is(err, ErrParams) {
 				t.Fatalf("err %v, want ErrParams", err)
+			}
+		})
+	}
+}
+
+// A cut message must fail to decode with ErrParams, never panic. The
+// FlatBuffers Go runtime does not check offsets (docs/limits.md, L1).
+func TestDecodeCutMessage(t *testing.T) {
+	entries := make([]Dirent, 200)
+	for i := range entries {
+		entries[i] = Dirent{Name: fmt.Sprintf("name-%04d", i), Attr: Attr{Ino: uint64(i + 2)}}
+	}
+	reply, err := MarshalReply(7, Result{Entries: entries})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call, err := MarshalCall(7, Resolve, Params{Paths: []string{"a/b", "c/d/e"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := MarshalPub(Pub{Client: "c", Evict: &Change{Parent: 1, Name: "x"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoders := []struct {
+		name   string
+		msg    []byte
+		decode func([]byte) error
+	}{
+		{"reply", reply, func(b []byte) error { _, err := DecodeReply(b); return err }},
+		{"response", reply, func(b []byte) error { _, err := DecodeResponse(b); return err }},
+		{"request", call, func(b []byte) error { _, err := DecodeRequestBuffer(b); return err }},
+		{"pub", pub, func(b []byte) error { _, err := DecodePub(b); return err }},
+	}
+	for _, tc := range decoders {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.decode(tc.msg); err != nil {
+				t.Fatalf("whole message: %v", err)
+			}
+			for _, n := range []int{8, 16, len(tc.msg) / 2, len(tc.msg) - 1} {
+				err := tc.decode(tc.msg[:n])
+				if err != nil && !errors.Is(err, ErrParams) {
+					t.Fatalf("cut at %d: %v, want ErrParams", n, err)
+				}
 			}
 		})
 	}

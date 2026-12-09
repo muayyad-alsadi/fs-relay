@@ -19,6 +19,9 @@ jobs:
 
       - uses: extractions/setup-just@v3
 
+      - name: Verify
+        run: just verify
+
       - name: Build Linux tarballs
         run: just release
 
