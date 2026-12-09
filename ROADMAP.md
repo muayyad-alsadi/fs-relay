@@ -167,7 +167,7 @@ If the header is a separate write ahead of `sendfile`, Darwin's coalesce flag is
 Recorded 2026-12-09.
 
 - Built and unit-tested on Linux only. The Darwin builds (`darwin/arm64`, `darwin/amd64`, cgo off) compile and the platform-neutral tests pass. No Mac mount has been run: not the kernel extension approval, not a mount, not locks across a Mac and a Linux mount, not Finder, not `fs-relay-bind update` from a previous release.
-- The checks still to run on a Mac are in the README smoke check. Check 4 (does a change from a Linux mount reach the Mac sooner than 1 s, and did the cache notification take effect) decides the FSKit gate under Coming Next.
+- The checks still to run on a Mac are in the README smoke check. Check 4 (with the Mac cache primed, does a change from a Linux mount show within 100 to 200 ms, which means the cache notification took effect, or only after about 1 s, which means the timeout expired) decides the FSKit gate under Coming Next.
 - Linux non-regression, `main` at `147f7a6` against the branch at `76cb034`, on one 12-CPU Linux host (kernel 7.3.8):
   - The Linux client's hot functions call the same functions with the same inlining. `node.Lookup`, `node.Statfs`, and `handle.Read` came out 56 to 81 bytes smaller. The others are the same size.
   - Micro-benchmarks, 10 runs, benchstat: `lookup` and `read` message round trips use the same allocations and bytes as `main`, with time inside the noise. Server `lookup` is no slower.

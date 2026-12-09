@@ -255,7 +255,7 @@ This is what SQLite's rollback journal needs (SHARED, RESERVED and EXCLUSIVE byt
 
 `fs-relay-bind` runs on macOS through the macFUSE kernel extension. The server stays on Linux. `docs/howto-macos.md` is the install guide.
 
-- Locks. On macFUSE 5.5.0 or newer, `fcntl` and `flock` locks reach the server and are shared with every other mount of the namespace, as on Linux. Before that, or when the kernel offers no lock capability, a lock is held by that Mac only, and the mount prints one warning at start. Timed locks and PID-filtered lock queries are not supported.
+- Locks. On macFUSE 5.5.0 or newer, `fcntl` and `flock` locks reach the server and are shared with every other mount of the namespace, as on Linux. Before that, or when the kernel offers no lock capability, a lock is held by that Mac only, and the mount prints one warning at start. macFUSE 5.5.0 negotiates POSIX (`fcntl`) and BSD (`flock`) locks separately. If only one family is enabled, requests for the other return `ENOTSUP` on the Mac and never reach the server, and no warning is printed, because the mount warns only when neither is offered. Timed locks and PID-filtered lock queries are not supported.
 - Coherence. If the cache notification does nothing on this bridge, a change from another mount shows within the 1s attribute and entry timeout.
 - Finder files. The mount passes `noappledouble`. `._*` and `.DS_Store` files are refused and never reach the server.
 - `statfs` is answered on the Mac from a 1s cache.

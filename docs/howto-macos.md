@@ -30,21 +30,32 @@ Download `fs-relay-macos-universal.zip` from the [releases page](https://github.
 ```bash
 ditto -x -k fs-relay-macos-universal.zip .
 xattr -d com.apple.quarantine fs-relay-bind
-sudo mv fs-relay-bind /usr/local/bin/
+mkdir -p ~/.local/bin
+mv fs-relay-bind ~/.local/bin/
 ```
+
+Installing in `~/.local/bin` lets you update later without `sudo`. Add that folder to your `PATH` if it is not there already.
 
 The `xattr` line is needed because the program is not notarized by Apple. Without it, macOS refuses to run it.
 
 ## 3. Mount
 
-Start the server on your Linux machine first. Then, on the Mac:
+Start the server on your Linux machine first. It listens on `127.0.0.1:8080` by default, which only that machine can reach. For a Mac to connect, start it on an address the Mac can reach, for example:
+
+```bash
+fs-relay -listen 0.0.0.0:8080
+```
+
+The token is the only access control, and traffic is plain HTTP, with no TLS. Use it on a trusted network only, and choose a long random token.
+
+Then, on the Mac:
 
 ```bash
 mkdir -p ~/fs-relay
 fs-relay-bind -url http://127.0.0.1:8080 -ns demo -token local-demo ~/fs-relay
 ```
 
-Put your server's address, namespace name, and token in place of the example values. The folder must exist and be empty. `fs-relay-bind -h` lists every flag. The command stays in the foreground; press Ctrl-C to unmount.
+Put your Linux machine's address (not `127.0.0.1`),  namespace name, and token in place of the example values. The folder must exist and be empty. `fs-relay-bind -h` lists every flag. The command stays in the foreground; press Ctrl-C to unmount.
 
 ## 4. Unmount
 
@@ -60,11 +71,14 @@ diskutil unmount force ~/fs-relay
 fs-relay-bind update
 ```
 
+The update finds where `fs-relay-bind` is installed from how you ran it. If you can write to that folder (for example `~/.local/bin`), it updates in place and needs no `sudo`. If you cannot (for example `/usr/local/bin`), it stops and tells you to run the same command again with `sudo`. It never runs `sudo` for you.
+
 ## Messages you may see
 
 - macFUSE is not installed: do step 1. If it is installed, restart and check that the helper file above exists.
 - The mount fails and the message mentions the kernel extension: it is not approved yet. Repeat the Apple silicon steps in step 1.
-- Locks on this mount are local to this Mac: your macFUSE is older than 5.5.0. Update macFUSE to share locks with other machines.
+- Locks on this mount are local to this Mac: your macFUSE is older than 5.5.0, or lock support is off. Update macFUSE to share locks with other machines.
+- Only one kind of lock works (`fcntl` or `flock`), and the other fails with "operation not supported": macFUSE 5.5.0 and newer turn each kind on separately, and no warning is printed. Enable both in macFUSE's settings.
 
 ## What to know
 

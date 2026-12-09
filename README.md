@@ -152,7 +152,7 @@ Both binaries can update themselves (and their companion binary if it is install
 ./fs-relay update
 ```
 
-`update` verifies the release archive against its SHA-256 digest, preserves existing file permissions, stages the updated binaries in temporary files in the target directory, and rolls back if either binary fails to swap. Run `update` separately on any other hosts or directories. On startup, release builds of `fs-relay` check once every 12 hours in the background whether a newer release is out and print a notice on stderr (`fs-relay-bind` and development builds skip the check). Set `FS_RELAY_NO_UPDATE_CHECK=1` to disable the startup check.
+`update` verifies the release archive against its SHA-256 digest, preserves existing file permissions, stages the updated binaries in temporary files in the target directory, and rolls back if either binary fails to swap. On Linux, updating either `fs-relay` or `fs-relay-bind` updates both, because they ship in one archive. On a Mac, `fs-relay-bind update` updates in place when its folder is writable by you (for example `~/.local/bin`); otherwise it stops and asks you to rerun the same command with `sudo`, and never runs `sudo` itself. Run `update` separately on any other hosts or directories. On startup, release builds of `fs-relay` check once every 12 hours in the background whether a newer release is out and print a notice on stderr (`fs-relay-bind` and development builds skip the check). Set `FS_RELAY_NO_UPDATE_CHECK=1` to disable the startup check.
 
 ### Smoke check
 
@@ -171,7 +171,7 @@ On a Mac, the same checks apply with these additions. Each needs a Mac with macF
 1. Without macFUSE, `fs-relay-bind` prints a message that names the macOS guide and exits with status 1.
 2. With macFUSE installed but its extension not approved, the message names the guide.
 3. Mount, list, read a file larger than the raw window, write one, and unmount.
-4. Mount one name on a Mac and on a Linux host. Write on Linux and read on the Mac within 1 s. Note whether it showed up sooner.
+4. Mount one name on a Mac and on a Linux host. On the Mac, first stat and read the file and list its directory, so the cache is primed. Then change the file on Linux (write it, and create a new file next to it) and look on the Mac at once, within 100 to 200 ms. If the change is visible at once, the cache notification works. If it appears only after about 1 s, it came from the 1 s attribute and entry timeout expiring, and the notification did nothing.
 5. Open the mount in Finder. No `._*` or `.DS_Store` file appears in the data directory on the server.
 6. Run `fs-relay-bind update` from the previous release.
 7. On macFUSE 5.5.0 or newer, hold `flock` and an `fcntl` range lock on the Mac and try the same lock from a Linux mount: it blocks or fails with `EAGAIN`, and succeeds after the Mac releases. Repeat the other way round. Close the file on the Mac without unlocking, and the Linux lock then succeeds.
