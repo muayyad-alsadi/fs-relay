@@ -31,7 +31,7 @@ func (n *node) Getlk(ctx context.Context, f fs.FileHandle, owner uint64, lk *fus
 	*out = fuse.FileLock{
 		Start: res.Lock.Start,
 		End:   res.Lock.End,
-		Typ:   res.Lock.Type,
+		Typ:   lockFromWire(res.Lock.Type),
 		Pid:   res.Lock.Pid,
 	}
 	return 0
@@ -100,11 +100,15 @@ func lockParams(n *node, f fs.FileHandle, owner uint64, lk *fuse.FileLock, flags
 	if lk.Start > uint64(maxOffset) {
 		return wire.Params{}, syscall.EINVAL
 	}
+	typ, errno := lockToWire(lk.Typ)
+	if errno != 0 {
+		return wire.Params{}, errno
+	}
 	p := wire.Params{
 		Inode:  n.ino,
 		Owner:  owner,
 		Pid:    lk.Pid,
-		Lock:   lk.Typ,
+		Lock:   typ,
 		Offset: int64(lk.Start),
 	}
 	switch {
@@ -120,4 +124,29 @@ func lockParams(n *node, f fs.FileHandle, owner uint64, lk *fuse.FileLock, flags
 		p.Fh = h.fh
 	}
 	return p, 0
+}
+
+// lockToWire turns the kernel's lock type into the wire's. The wire uses
+// the Linux numbers; macOS numbers F_RDLCK, F_WRLCK and F_UNLCK differently.
+func lockToWire(typ uint32) (uint32, syscall.Errno) {
+	switch typ {
+	case syscall.F_RDLCK:
+		return wire.LockRead, 0
+	case syscall.F_WRLCK:
+		return wire.LockWrite, 0
+	case syscall.F_UNLCK:
+		return wire.LockUnlock, 0
+	}
+	return 0, syscall.EINVAL
+}
+
+// lockFromWire turns a wire lock type back into this kernel's number.
+func lockFromWire(typ uint32) uint32 {
+	switch typ {
+	case wire.LockRead:
+		return syscall.F_RDLCK
+	case wire.LockWrite:
+		return syscall.F_WRLCK
+	}
+	return syscall.F_UNLCK
 }
