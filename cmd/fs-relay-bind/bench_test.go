@@ -30,10 +30,25 @@ func BenchmarkRoute(b *testing.B) {
 				b.Run(name, func(b *testing.B) {
 					b.ReportAllocs()
 					for i := 0; i < b.N; i++ {
-						routeSink = route(write, s.n, min, max, ceil)
+						routeSink = routeSpread(write, s.n, min, max, ceil)
 					}
 				})
 			}
 		}
 	}
+}
+
+// routeSpread calls route over eight sizes on the same side of the raw
+// window as n, so the timing measures route and not where one call happens
+// to sit in the loop.
+func routeSpread(write bool, n, min, max, ceil int) path {
+	step := -1
+	if n > max {
+		step = 1
+	}
+	var p path
+	for d := 0; d < 8; d++ {
+		p ^= route(write, n+d*step, min, max, ceil)
+	}
+	return p
 }

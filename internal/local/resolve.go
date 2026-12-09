@@ -107,6 +107,7 @@ const (
 type step struct {
 	kind   kind
 	listed bool
+	full   string
 }
 
 // walker holds one resolve call: each distinct prefix is stat'd once.
@@ -121,64 +122,67 @@ type walker struct {
 // so a path is always visited before any path below it, and its own entry is
 // the one that is listed when parents are not asked for.
 func (w *walker) walk(path string) error {
-	up := isDir
+	up, parent := isDir, w.root
 	for off := 0; off < len(path); {
 		end := len(path)
 		if i := strings.IndexByte(path[off:], '/'); i >= 0 {
 			end = off + i
 		}
-		k, err := w.visit(path[:end], up, end == len(path))
+		s, err := w.visit(path[:end], parent, path[off:end], up, end == len(path))
 		if err != nil {
 			return err
 		}
-		if k == gone {
+		if s.kind == gone {
 			return nil
 		}
-		up, off = k, end+1
+		up, parent, off = s.kind, s.full, end+1
 	}
 	return nil
 }
 
 // visit returns what a prefix is, doing the Lstat the first time only.
-func (w *walker) visit(prefix string, up kind, last bool) (kind, error) {
+func (w *walker) visit(prefix, parent, name string, up kind, last bool) (step, error) {
 	if s, ok := w.seen[prefix]; ok {
-		return s.kind, nil
+		return s, nil
 	}
 	if len(w.seen) >= wire.MaxReads {
-		return gone, syscall.EINVAL
+		return step{}, syscall.EINVAL
 	}
-	k, err := w.stat(prefix, up)
+	k, full, err := w.stat(parent, name, up)
 	if err != nil {
-		return gone, err
+		return step{}, err
 	}
-	w.seen[prefix] = step{kind: k, listed: k != gone && (last || w.parents)}
+	s := step{kind: k, listed: k != gone && (last || w.parents), full: full}
+	w.seen[prefix] = s
 	if k == gone {
 		w.missing = append(w.missing, prefix)
 	}
-	return k, nil
+	return s, nil
 }
 
 // stat does one Lstat, or none when the prefix is below a non-directory.
-func (w *walker) stat(prefix string, up kind) (kind, error) {
+// stat checks one name under its parent. The parent is already a directory
+// inside the namespace, so confining the single name keeps the result inside.
+func (w *walker) stat(parent, name string, up kind) (kind, string, error) {
 	if up != isDir {
-		return gone, nil
+		return gone, "", nil
 	}
 	var st unix.Stat_t
-	full, err := under(w.root, prefix)
+	full, err := under(parent, name)
 	if err != nil {
-		return gone, err
+		return gone, "", err
 	}
 	err = unix.Lstat(full, &st)
 	if errors.Is(err, syscall.ENOENT) {
-		return gone, nil
+		return gone, "", nil
 	}
 	if err != nil {
-		return gone, err
+		return gone, "", err
 	}
 	if st.Mode&unix.S_IFMT == unix.S_IFDIR {
-		return isDir, nil
+		return isDir, full, nil
 	}
-	return other, nil
+	return other, full, nil
 }
 
 // result lists what exists, sorted, with the inode of each from assign.
