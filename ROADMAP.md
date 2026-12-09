@@ -24,6 +24,23 @@
   - first iteration just distributes load on exact copies of same road-only files
   - `fs-relay-router` operates just like a web reverse proxy
 
+## Limits to revisit
+
+`docs/limits.md` lists every size and count limit between the mount and the server, sorted into three groups: planned (the client splits ahead of time), refused (a defined error), and undefined. Each entry below names its `L` number there. Order: L1 to L4 first, because they fail in ways a caller cannot handle.
+
+- L1, reply cap on the mount. `internal/client/client.go` and `internal/client/ws.go` read replies through `wire.MaxBody` (about 1.06 MB), a request guard reused on the wrong side. A listing over about 15,600 entries fails: HTTP gives a decode error, and the websocket closes the session, which then drops again on the next `ls`. First, confirm it on a loopback mount with a directory of 20,000 entries, over HTTP and over the websocket. Then give replies their own bound: none, or a sanity bound near 1 GiB so a corrupt length cannot take all memory. Add a test that lists a directory larger than `MaxBody` over both transports.
+- L2, `readdirs` under the same cap. `fetchDirs` in `cmd/fs-relay-bind/prefetch.go` counts 32 directories, not bytes, so 32 directories of about 500 entries exceed the cap, and over the websocket the failed prefetch drops the session for every call. Fixed by L1. Also consider closing a batch at a byte budget, as `prefetch` already does for files.
+- L3, no bound on a listing the server builds. `listDir` in `internal/local/dir.go` holds the whole directory in one reply; 10 million entries is about 700 MB of server memory, at a client's request. Decide between paging (an offset or cookie in `readdir`, more round trips, a stable order needed) and a server memory budget that refuses with a defined errno. This is where the guard on listings belongs, not on the mount.
+- L4, event queue on the mount. `evicts` is a channel of 32 in `internal/client`. When it is full the websocket reader stops, and call replies wait behind it. If `kernel.loop` is then inside a kernel notify that waits on a FUSE request, which waits on one of those replies, the mount stalls. Not seen; write a test with a burst of more than 32 changes during reads to confirm or rule it out. A fix is a reader that never blocks on events: an unbounded queue, or coalescing events per inode.
+- L5, `resolve` has two rules. The decoder allows 128 paths and 512 KiB (`MaxPathVector`, `MaxPathBytes` in `internal/wire`), and the handler allows 32 distinct prefixes. Both answer `EINVAL`, so a path-based client cannot tell which rule refused it or plan a split. Pick one public rule a client can count before it sends (for example, at most N entries, duplicates included), keep the decoder bound only as an abuse guard above it, and state the rule in `SPEC.md`.
+- L6, request cap on the server. `MaxBody` on requests is correct and stays. Revisit only if a request type needs more room than one write.
+- L7, server event queue (`pubQueue`, 64, `cmd/fs-relay/hub.go`). Defined: a full queue ends the stream, and owed events are sent again on rejoin. Optional: size it by memory instead of a count.
+- L8, `reads` batch of 32 files of at most 64 KiB. Planned on both ends. Optional: a byte budget instead of a count of 32.
+- L9 to L12, `MaxWrite`, read size, `MaxCopy`, the raw window. Set by FUSE, a `uint32`, or pipe sizes. No change.
+- L13, `MaxNamespace` 64. A choice, not a need; the real bound is the 255-byte file name limit. Low priority.
+- L14, mount caches (`maxHeld` 64 MiB, `maxDirs` 8,192, `cmd/fs-relay-bind/cache.go`). When full, new entries are not kept and nothing is evicted, so the first 8,192 directories win. Consider a share of memory and a least-recently-used order.
+- L15, 512 bytes of error text kept from a failed reply. Fine; no change.
+
 ## Done
 
 - a web server that servers the shared directories over a custom wire protocol on top of HTTP, and refuses unexpected positional arguments with usage and exit code 2
