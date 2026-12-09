@@ -201,7 +201,21 @@ func (k *kernel) dir(ino uint64) ([]wire.Dirent, bool) {
 	return e, ok
 }
 
+// resync drops the prefetched bodies and listings. Only a change drops them,
+// and changes may be lost while the event stream is down (docs/limits.md, L7).
+// Kernel entries and attributes expire on their own timeouts.
+func (k *kernel) resync() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.body, k.who, k.dirs = nil, nil, nil
+	k.held = 0
+}
+
 func (k *kernel) drop(ch wire.Change) {
+	if ch.IsResync() {
+		k.resync()
+		return
+	}
 	k.forgetName(ch.Parent, ch.Name)
 	ours := k.take(ch.Parent, ch.Name)
 	k.mu.Lock()

@@ -20,9 +20,33 @@ test *args="./...":
 race *args="./...":
     go test -race {{ args }}
 
-# rewrite every Go file with gofmt
-fmt:
+# format every Go file in place, then fail on new complexity debt (ripwire --quality-delta vs HEAD)
+lint:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    command -v ripwire >/dev/null 2>&1 || { echo "lint: ripwire is required: https://github.com/redhat-et/ripwire/releases" >&2; exit 1; }
     gofmt -w .
+    # ripwire fails (exit 2) only when existing code gets worse; also fail on
+    # a new function over the complexity or nesting bar. Generated code and CI YAML are skipped.
+    out="$(ripwire . --quality-delta --exclude=_generated.go --exclude=.github/workflows/ --legend=compact)" || { printf '%s\n' "$out"; echo "lint: fix the gating rows. Only a human may accept one: just ack KIND PATH \"REASON\"" >&2; exit 1; }
+    printf '%s\n' "$out"
+    if grep -Eo '<r kind="(complexity|nesting)"[^>]*>' <<< "$out" | grep -q .; then
+        echo "lint: a function is over the complexity or nesting bar; split it (docs/agents/golang.md)" >&2
+        exit 1
+    fi
+    # every accepted finding added on this branch must give a checkable reason
+    base="$(git merge-base HEAD main 2>/dev/null || git rev-parse HEAD)"
+    python3 scripts/ack.py --check "$base"
+
+# humans only: accept the open ripwire rows of one KIND in one PATH; the reason must name a record (L5, #12, docs/...)
+[positional-arguments]
+ack kind path reason:
+    @python3 scripts/ack.py "$@"
+
+# the most complex functions under a path, from ripwire; e.g. just complexity cmd/fs-relay-bind 10
+[positional-arguments]
+complexity path top="10":
+    @python3 scripts/complexity.py "$@"
 
 # gofmt, vet, and unit tests
 check:
@@ -103,6 +127,11 @@ checksums:
     else
         shasum -a 256 "${files[@]}" > checksums.txt
     fi
+
+# move docs/changelog.d/<slug>.md fragments into CHANGELOG.md; e.g. just collect-changelog v0.3.1 slug1 slug2
+[positional-arguments]
+collect-changelog version +slugs:
+    @python3 scripts/collect_changelog.py "$@"
 
 # regenerate internal/wire/fsrelay_generated.go from the schema
 flatc:

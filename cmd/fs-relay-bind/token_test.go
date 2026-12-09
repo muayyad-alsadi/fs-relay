@@ -70,3 +70,41 @@ func TestResolveTokenFileFIFO(t *testing.T) {
 		t.Fatal("blocked on the FIFO")
 	}
 }
+
+func TestTokenFromFlags(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "token")
+	if err := os.WriteFile(file, []byte("file-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name, token, tokenFile string
+		set                    []string
+		want, wantErr          string
+	}{
+		{name: "token", token: "argv-token", set: []string{"token"}, want: "argv-token"},
+		{name: "file", tokenFile: file, set: []string{"token-file"}, want: "file-token"},
+		{name: "both", token: "a", tokenFile: file, set: []string{"token", "token-file"}, wantErr: "not both"},
+		{name: "empty token", set: []string{"token"}, wantErr: "pass a value for -token"},
+		{name: "empty file", set: []string{"token-file"}, wantErr: "pass a path for -token-file"},
+		{name: "neither", wantErr: "pass -token or -token-file"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			set := map[string]bool{}
+			for _, name := range tc.set {
+				set[name] = true
+			}
+			got, err := tokenFromFlags(set, tc.token, tc.tokenFile)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Fatalf("got %q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+}

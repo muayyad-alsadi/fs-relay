@@ -23,6 +23,11 @@ const (
 	MaxNamespace = 64
 	MaxWrite     = 1 << 20
 	MaxBody      = MaxWrite + 64*1024
+	// MaxReply bounds one reply that the mount reads. MaxBody guards the
+	// server against large requests; it is not a reply limit. The mount trusts
+	// its server, so this bound only stops a corrupt length from taking all
+	// memory. A listing of ten million names fits.
+	MaxReply = 1 << 30
 	// MaxCopy bounds one copyfilerange. Written is a uint32, so the count fits.
 	MaxCopy = 1 << 30
 	// MaxReads and MaxPrefetch bound one reads call: a window of small files.
@@ -157,10 +162,17 @@ type Blob struct {
 }
 
 // Change is one name another mount must drop from its kernel cache.
+// The zero Change is a resync: see IsResync.
 type Change struct {
 	Parent uint64
 	Name   string
 }
+
+// IsResync reports a resync. A client emits it after its event stream
+// restarts, because changes made while the stream was down may be lost. The
+// mount then drops every cache that only a change can clear. No inode is 0,
+// so the server never sends this value.
+func (c Change) IsResync() bool { return c.Parent == 0 }
 
 // Result is the success body. Empty strings and empty byte vectors are absent.
 // Numeric fields are present, including zero.
