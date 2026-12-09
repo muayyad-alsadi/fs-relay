@@ -3,7 +3,6 @@ package local
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -30,7 +29,7 @@ func resolve(ctx context.Context, t *Tree, p wire.Params) (wire.Result, error) {
 		return wire.Result{}, wrap("resolve", err)
 	}
 	return t.withR(func() (wire.Result, error) {
-		root, err := filepath.EvalSymlinks(filepath.Join(t.root, p.Namespace))
+		root, err := t.realNS(p.Namespace)
 		if err != nil {
 			return wire.Result{}, wrap("resolve", err)
 		}
@@ -89,16 +88,10 @@ func withinPrefixLimit(paths []string) bool {
 // dot-dot component, or a NUL. A leading or trailing slash is an empty
 // component.
 func checkPath(path string) error {
-	for rest := path; ; {
-		name, more, found := strings.Cut(rest, "/")
-		if oneName(name) != nil {
-			return syscall.EINVAL
-		}
-		if !found {
-			return nil
-		}
-		rest = more
+	if !plain(path) {
+		return syscall.EINVAL
 	}
+	return nil
 }
 
 // kind is what an Lstat of one prefix found.
@@ -171,7 +164,11 @@ func (w *walker) stat(prefix string, up kind) (kind, error) {
 		return gone, nil
 	}
 	var st unix.Stat_t
-	err := unix.Lstat(w.root+"/"+prefix, &st)
+	full, err := under(w.root, prefix)
+	if err != nil {
+		return gone, err
+	}
+	err = unix.Lstat(full, &st)
 	if errors.Is(err, syscall.ENOENT) {
 		return gone, nil
 	}
