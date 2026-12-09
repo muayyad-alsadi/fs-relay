@@ -42,7 +42,7 @@ sila facts verify               # exit 0
 | AC-6.1, AC-6.2 | Pass. |
 | AC-6.3 | Pending merge. `howtoURL` points at `main`, and the file exists on this branch. |
 | AC-7.1 | All T7 checks are listed as not run (below). |
-| AC-8.1 | Pass, below. |
+| AC-8.1 | Exception, below. The `route` micro-benchmark row `inside/read/nosplice` fails the gate; allocations, symbol sizes and end-to-end runs pass. |
 
 ## T7 manual Mac checks
 
@@ -60,7 +60,9 @@ sila facts verify               # exit 0
 ## T8 Linux non-regression
 
 1. Symbol sizes (`nm-check.sh`, unstripped builds of `main` and the branch). `readPipe`, `readBuf`, `dirHandle.Lookup`, and `spliceMove` are the same size. `handle.Read` 1381 to 1325, `node.Lookup` 875 to 818, `node.Statfs` 583 to 502. Disassembly shows the same call targets in all three, with no lost inlining. Judged neutral, and the benchmarks below agree.
-2. Benchmarks (`branch-bench.txt` against `baseline-bench.txt`, `benchstat.txt`). `ParamsRoundTrip` lookup and read: same allocs/op (10, 9) and B/op as `main`, time inside noise. Server `BenchmarkLookup` is 30% faster (p=0.000), same allocs. `BenchmarkRoute` runs in 1 to 4 ns from unchanged source, and the 13 to 60% spread on `main` makes it noise.
+2. Benchmarks (`branch-bench.txt` against `baseline-bench.txt`, `benchstat.txt`). `ParamsRoundTrip` lookup and read: same allocs/op (10, 9) and B/op as `main`, time inside noise. Server `BenchmarkLookup` is 30% faster (p=0.000), same allocs. `BenchmarkRoute` runs in 1 to 3 ns from unchanged source (`route` is byte-identical to `main`).
+   The first benchstat showed `Route/inside/read/nosplice` +48% (p=0.009), which fails the plan's gate (p<0.05 and >2%). AC-8.1 is therefore NOT claimed as passed for this row. A controlled rerun (`route-bench.txt`: 10 interleaved A B rounds, pinned to one core, test binaries built once per tree) did not clear it: `inside/read/nosplice` is +70% (1.75 ns to 2.98 ns, p=0.000), while 10 of the other 11 rows are 12 to 36% faster, geomean -21%, and allocs/op and B/op are 0 in both.
+   Accepted exception, with the reason: `route` is inlined into its callers in both trees (two inline sites each), and its source did not change. The compiled `handle.Read` did change (1381 to 1325 bytes, same 12 calls), so the spread moves both ways with code layout, not with any change to the routing logic. The cost is 1 ns per read and is not visible end to end (`e2e-results.md`). Not a pass of the gate; a recorded exception.
    A regression was found on the way and fixed in `76cb034`: the vector helpers took a generated function as a parameter, which moved the FlatBuffers builder to the heap (+1 alloc, +112 B per message).
 3. End-to-end on a real FUSE mount over loopback (`e2e-results.md`): every workload is within the run-to-run spread. The DuckDB comparison in `Benchmark.md` was not rerun; it needs two machines and the dataset. The README numbers are unchanged. The run is recorded in `ROADMAP.md`.
 4. `ripwire . --quality-delta=main..feat/macos-client`: gating=0. The acks cover flatc output, CI job length, a verbatim move, and FlatBuffers field encoders.

@@ -1,0 +1,44 @@
+# Controlled BenchmarkRoute, main (A) vs feat/macos-client (B)
+# 10 interleaved rounds A B A B, taskset -c 2, -cpu 1 -count 1, test binaries built once per tree
+# route() source is byte-identical in both trees (cmp of the function body)
+goos: linux
+goarch: amd64
+pkg: fs-relay/cmd/fs-relay-bind
+cpu: 13th Gen Intel(R) Core(TM) i7-1365U
+                            │ /tmp/claude-1000/A.txt │        /tmp/claude-1000/B.txt         │
+                            │         sec/op         │    sec/op      vs base                │
+Route/below/read/splice                1.4650n ± 10%   0.9951n ± 12%  -32.08% (p=0.000 n=10)
+Route/inside/read/splice                2.538n ± 17%    2.911n ±  8%        ~ (p=0.138 n=10)
+Route/above/read/splice                1.4735n ± 11%   0.9847n ±  4%  -33.17% (p=0.000 n=10)
+Route/below/write/splice                1.492n ±  6%    1.041n ± 16%  -30.20% (p=0.000 n=10)
+Route/inside/write/splice               2.489n ±  8%    2.050n ±  7%  -17.62% (p=0.000 n=10)
+Route/above/write/splice                1.510n ± 10%    1.046n ± 20%  -30.67% (p=0.002 n=10)
+Route/below/read/nosplice               1.572n ± 11%    1.011n ± 19%  -35.65% (p=0.002 n=10)
+Route/inside/read/nosplice              1.754n ± 14%    2.975n ±  8%  +69.56% (p=0.000 n=10)
+Route/above/read/nosplice               1.533n ± 13%    1.001n ± 19%  -34.69% (p=0.000 n=10)
+Route/below/write/nosplice              1.512n ±  4%    1.018n ± 14%  -32.64% (p=0.000 n=10)
+Route/inside/write/nosplice             2.355n ±  3%    2.074n ±  4%  -11.95% (p=0.000 n=10)
+Route/above/write/nosplice             1.4700n ±  9%   0.9770n ± 19%  -33.54% (p=0.000 n=10)
+geomean                                 1.722n          1.359n        -21.09%
+
+                            │ /tmp/claude-1000/A.txt │       /tmp/claude-1000/B.txt        │
+                            │          B/op          │    B/op     vs base                 │
+Route/below/read/splice                 0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/inside/read/splice                0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/above/read/splice                 0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/below/write/splice                0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/inside/write/splice               0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/above/write/splice                0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/below/read/nosplice               0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/inside/read/nosplice              0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/above/read/nosplice               0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/below/write/nosplice              0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/inside/write/nosplice             0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+Route/above/write/nosplice              0.000 ± 0%     0.000 ± 0%       ~ (p=1.000 n=10) ¹
+geomean                                            ²               +0.00%                ²
+¹ all samples are equal
+² summaries must be >0 to compute geomean
+
+                            │ /tmp/claude-1000/A.txt │       /tmp/claude-1000/B.txt        │
+                            │       allocs/op        │ allocs/op   vs base                 │
+Route/below/read/splice                 0.000 ± 0%     0.000 ± 0%  
