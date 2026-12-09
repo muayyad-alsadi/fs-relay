@@ -4,7 +4,10 @@ import "testing"
 
 var routeSink path
 
-func BenchmarkRoute(b *testing.B) {
+// BenchmarkRouteSpread times route over eight sizes per iteration (see
+// routeSpread). Its numbers are per eight calls, so compare it only with a
+// run of the same benchmark, never with the old one-call BenchmarkRoute.
+func BenchmarkRouteSpread(b *testing.B) {
 	const (
 		min = 128 << 10
 		max = 1 << 20

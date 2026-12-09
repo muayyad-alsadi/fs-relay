@@ -44,6 +44,6 @@ This index tracks all goal packages under `goals/`, their execution mode (Indepe
 | [`startup-validation`](startup-validation/goal.md) | `⚡ Indep` | 🚢 SHIP | unbound ○ | Evidence (evidence.md) | `4d54ee3` |
 | [`lock-robustness`](lock-robustness/goal.md) | `⚡ Indep` | 🚢 SHIP | stale ⚠️ | Evidence (evidence.md) | `146793f` |
 | [`ci-race`](ci-race/goal.md) | `⚡ Indep` | 🚢 SHIP | stale ⚠️ | Evidence (evidence.md) | `2c99c9e` |
-| [`macos-client`](macos-client/goal.md) | `⚡ Indep` | 🚢 SHIP | verified 📜 | Git Commit | `b1b0e7e` |
+| [`macos-client`](macos-client/goal.md) | `⚡ Indep` | 🚢 SHIP | verified 📜 | Git Commit | `0de4bba` |
 | [`sila-onboarding`](sila-onboarding/goal.md) | `⚡ Indep` | 🚢 SHIP | unbound ○ | Evidence (evidence.md) | `e991617` |
 | [`sqlite-rollback-journal`](sqlite-rollback-journal/goal.md) | `🔗 Dep` | 🚢 SHIP | unbound ○ | Evidence (evidence.md) | `eb5dd86` |

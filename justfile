@@ -3,24 +3,47 @@ set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
 version := `git describe --tags --always --dirty 2>/dev/null || echo devel`
 ldflags := "-s -w -X main.version=" + version
 
+# list the recipes
+default:
+    @just --list --unsorted
+
 # production binaries in this directory
 build:
     just _bin fs-relay ./cmd/fs-relay
     just _bin fs-relay-bind ./cmd/fs-relay-bind
 
-# unit tests
-test:
-    go test ./...
+# unit tests; extra go test arguments replace ./... (just test -run TestX ./cmd/fs-relay-bind)
+test *args="./...":
+    go test {{ args }}
 
-# unit tests under the race detector
-race:
-    go test -race ./...
+# unit tests under the race detector; same arguments as test
+race *args="./...":
+    go test -race {{ args }}
+
+# rewrite every Go file with gofmt
+fmt:
+    gofmt -w .
 
 # gofmt, vet, and unit tests
 check:
     files="$(gofmt -l .)"; test -z "$files" || { printf '%s\n' "$files"; exit 1; }
     go vet ./...
     just test
+
+# everything "done" requires: check, race, and the Darwin vet
+verify:
+    just check
+    just race
+    just check-darwin
+
+# benchmarks, no tests; e.g. just bench RouteSpread ./cmd/fs-relay-bind 10
+bench pattern="." pkgs="./cmd/fs-relay-bind ./internal/wire ./internal/local" count="10":
+    go test -run '^$' -bench {{ quote(pattern) }} -benchmem -count {{ count }} {{ pkgs }}
+
+# remove built binaries, test binaries, and dist/
+clean:
+    rm -f fs-relay fs-relay-bind ./*.test
+    rm -rf dist
 
 # name and package, one pair per line. Both release tarballs contain every one of these.
 bins := "

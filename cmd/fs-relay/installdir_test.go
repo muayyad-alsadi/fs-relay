@@ -14,7 +14,7 @@ import (
 )
 
 func TestInstallPaths(t *testing.T) {
-	dir := t.TempDir()
+	dir := realTempDir(t)
 	bin := filepath.Join(dir, "fs-relay")
 	link := filepath.Join(dir, "link-to-relay")
 	if err := os.WriteFile(bin, []byte("x"), 0o755); err != nil {
@@ -87,7 +87,7 @@ func TestSelfUpdateInstallDirPermission(t *testing.T) {
 			}))
 			t.Cleanup(counter.Close)
 
-			dir := t.TempDir()
+			dir := realTempDir(t)
 			bin := filepath.Join(dir, "fs-relay")
 			if err := os.WriteFile(bin, []byte("old-relay"), 0o755); err != nil {
 				t.Fatal(err)
@@ -114,5 +114,56 @@ func TestSelfUpdateInstallDirPermission(t *testing.T) {
 				t.Fatalf("binary = %q, want %q", got, tc.wantBody)
 			}
 		})
+	}
+}
+
+// realTempDir returns t.TempDir with symlinks resolved. On macOS the temp
+// directory is under /var, a link to /private/var, and installPaths reports
+// the resolved directory.
+func realTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestInstallPathsDotDotFollowsLink(t *testing.T) {
+	dir := realTempDir(t)
+	for _, d := range []string{"A", "B/sub"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, d := range []string{"A", "B"} {
+		if err := os.WriteFile(filepath.Join(dir, d, "fs-relay"), []byte(d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(dir, "B", "sub"), filepath.Join(dir, "A", "link")); err != nil {
+		t.Fatal(err)
+	}
+	argv0 := filepath.Join(dir, "A", "link") + "/../fs-relay"
+	inv, tgt, err := installPaths(argv0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(dir, "B", "fs-relay"); inv != argv0 || tgt != want {
+		t.Fatalf("got (%s, %s), want (%s, %s)", inv, tgt, argv0, want)
+	}
+}
+
+func TestShellQuote(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"/usr/local/bin/fs-relay", "/usr/local/bin/fs-relay"},
+		{"/opt/relay tools/fs-relay", "'/opt/relay tools/fs-relay'"},
+		{"/opt/it's/fs-relay", `'/opt/it'\''s/fs-relay'`},
+		{"", "''"},
+	}
+	for _, tc := range tests {
+		if got := shellQuote(tc.in); got != tc.want {
+			t.Errorf("shellQuote(%q) = %q, want %q", tc.in, got, tc.want)
+		}
 	}
 }

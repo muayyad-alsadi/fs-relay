@@ -91,3 +91,42 @@ func realTempDir(t *testing.T) string {
 	}
 	return dir
 }
+
+func TestInstallPathsDotDotFollowsLink(t *testing.T) {
+	dir := realTempDir(t)
+	for _, d := range []string{"A", "B/sub"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, d := range []string{"A", "B"} {
+		if err := os.WriteFile(filepath.Join(dir, d, "fs-relay-bind"), []byte(d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(dir, "B", "sub"), filepath.Join(dir, "A", "link")); err != nil {
+		t.Fatal(err)
+	}
+	argv0 := filepath.Join(dir, "A", "link") + "/../fs-relay-bind"
+	inv, tgt, err := installPaths(argv0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(dir, "B", "fs-relay-bind"); inv != argv0 || tgt != want {
+		t.Fatalf("got (%s, %s), want (%s, %s)", inv, tgt, argv0, want)
+	}
+}
+
+func TestShellQuote(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"/usr/local/bin/fs-relay-bind", "/usr/local/bin/fs-relay-bind"},
+		{"/opt/relay tools/fs-relay-bind", "'/opt/relay tools/fs-relay-bind'"},
+		{"/opt/it's/fs-relay-bind", `'/opt/it'\''s/fs-relay-bind'`},
+		{"", "''"},
+	}
+	for _, tc := range tests {
+		if got := shellQuote(tc.in); got != tc.want {
+			t.Errorf("shellQuote(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

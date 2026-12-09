@@ -67,10 +67,10 @@ Symbols each task must run `--impact` and `--uses` on before editing:
   - Files: `cmd/fs-relay-bind/bench_test.go`, `internal/wire/wire_test.go`, `internal/local/local_test.go`.
   - Requirements:
     1. Add benchmarks. Each uses only the public surface or the package's existing test fakes. None mounts.
-       - `BenchmarkRoute` over reads and writes below, inside, and above the raw window.
+       - `BenchmarkRoute` over reads and writes below, inside, and above the raw window. It is now `BenchmarkRouteSpread`, eight calls per iteration; see T8.
        - `BenchmarkParamsRoundTrip` for a `lookup` and a `read` `Params`, encode then decode.
        - `BenchmarkLookup` in `internal/local` on a `t.TempDir()` tree, 4 levels deep.
-    2. Run `go test -run '^$' -bench . -benchmem -count 10 ./cmd/fs-relay-bind ./internal/wire ./internal/local > baseline.txt` on `main` with the benchmarks applied.
+    2. Run `just bench > baseline.txt` on `main` with the benchmarks applied. The recipe's defaults are the packages and count this goal used.
     3. Build `fs-relay-bind` for Linux amd64 with the release flags and save `go tool nm -size` for: `main.route`, `main.spliceCeiling`, `main.(*handle).Read`, `main.(*handle).readPipe`, `main.(*handle).readBuf`, `main.(*node).Lookup`, `main.(*dirHandle).Lookup`, `main.(*node).Statfs`, `fs-relay/internal/client.spliceMove`, `fs-relay/internal/client.(*Raw).ReadToPipe`.
     4. Keep both files under `goals/macos-client/` as `baseline-bench.txt` and `baseline-nm.txt`.
   - Acceptance:
@@ -228,7 +228,7 @@ Symbols each task must run `--impact` and `--uses` on before editing:
 - [x] **T8 - Linux non-regression and quality gate**
   - Requirements:
     1. Rebuild Linux amd64 with the release flags. `go tool nm -size` for every symbol in `baseline-nm.txt` matches. A difference fails the goal until it is explained in evidence and judged neutral by a benchmark.
-    2. Rerun the T0 benchmark command. `benchstat baseline-bench.txt branch-bench.txt` shows no regression at p < 0.05 above 2%.
+    2. Rerun the T0 benchmark command. `benchstat baseline-bench.txt branch-bench.txt` shows no regression at p < 0.05 above 2%. For `route`, compare `BenchmarkRouteSpread` against `route-bench-main.txt`, which was recorded with the same eight-call workload; `baseline-bench.txt` holds the old one-call `BenchmarkRoute` and does not compare.
     3. Rerun the Linux comparison behind the README table, with the command recorded in `ROADMAP.md`. Record it there. The README number moves only if this run is a new published number.
     4. `ripwire . --quality-delta` does not exit 2. Run `ripwire . --edit-check=<sym>` for each moved symbol.
   - Acceptance:
@@ -261,11 +261,7 @@ These come from `AGENTS.md` and apply to every task.
 ## Definition of done
 
 ```
-gofmt -l .
-go vet ./...
-go test ./...
-go test -race ./...
-just check-darwin
+just verify
 just darwin-slices
 just release
 ripwire . --quality-delta

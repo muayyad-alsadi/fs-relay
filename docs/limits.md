@@ -17,7 +17,8 @@ three groups:
 
 ## Undefined
 
-These need a fix. They are the reason this page exists.
+These need a fix. They are the reason this page exists. L7 is listed here,
+after L4, because its lost events were found after the numbering was set.
 
 ### L1. The reply cap on the mount
 
@@ -79,6 +80,26 @@ These need a fix. They are the reason this page exists.
   with a burst of more than 32 changes during busy reads before calling it a
   bug or ruling it out.
 
+### L7. Pending events on the server (`pubQueue`, 64)
+
+- **Where:** `cmd/fs-relay/hub.go` (`give`, `detach`, `replay`) and, on the
+  mount, `cmd/fs-relay-bind/cache.go`.
+- **What happens:** when a mount's queue is full, the server ends that
+  mount's stream. What happens to the events depends on the transport:
+  - Join stream (`-post`): the event that did not fit, and the events still
+    queued, are kept as owed.
+  - Websocket: a lock release is kept as owed. A cache eviction that did not
+    fit is dropped, and events still queued are not moved to owed when the
+    socket detaches.
+  - On rejoin, the server queues at most 64 owed events. The rest stay owed
+    for a later rejoin. Owed events expire with the 8-second hold.
+- **Effect of a lost eviction:** the mount does not clear its caches when it
+  reconnects. A kernel entry or attribute expires after 1 s. The mount's own
+  prefetched small-file bodies and directory listings have no timeout: only
+  an eviction or a lock grant drops them. So a lost eviction can leave those
+  stale until the next eviction for the same name.
+- **Status:** found in the code. Not yet run.
+
 ## Refused
 
 The caller gets a defined error. Some of these still need work, because the
@@ -89,11 +110,15 @@ rule is not visible to the client ahead of time.
 - **Where:** `internal/wire/fb.go` (decode: `MaxPathVector` 128 entries,
   `MaxPathBytes` 512 KiB) and `internal/local/resolve.go` (32 distinct
   prefixes, `MaxReads`).
-- **What happens:** over either limit, the call returns `EINVAL`. The mount
-  in this repository does not send `resolve`; it is for path-based clients.
+- **What happens:** the two limits fail in two different ways. The mount in
+  this repository does not send `resolve`; it is for path-based clients.
+  - More than 128 paths, or more than 512 KiB of them: the request does not
+    decode. HTTP answers 400 `bad body`. The websocket closes the session.
+  - More than 32 distinct prefixes: the request reaches the handler, which
+    returns `EINVAL` as a normal call error.
 - **The problem:** there are two rules. Decoding allows 128 paths, so
   duplicates still reach the handler, and the handler allows 32 distinct
-  prefixes. A client cannot tell which rule refused it, and the prefix count
+  prefixes. The first rule drops a websocket session, and the prefix count
   depends on the paths, so the client cannot plan a split exactly. It must
   guess and retry smaller.
 - **Fix to decide:** one public rule the client can count before it sends.
@@ -109,15 +134,6 @@ rule is not visible to the client ahead of time.
 - **Verdict:** correct. This guard protects the server. Keep it. If a
   request ever needs more room (a large `resolve`), base the cap on that
   request's meaning, not on one global number.
-
-### L7. Pending events on the server (`pubQueue`, 64)
-
-- **Where:** `cmd/fs-relay/hub.go`.
-- **What happens:** when a mount's queue is full, the server ends that
-  mount's stream. It keeps the events as owed and sends them again when the
-  mount rejoins within the hold time. Nothing is lost.
-- **Verdict:** defined. The size could follow memory instead of a count, but
-  the behaviour is correct.
 
 ## Planned
 
@@ -146,8 +162,9 @@ The client splits the work ahead of time. Nothing fails.
 
 - **Where:** `internal/local/file.go` (`read`).
 - **What happens:** the kernel's read size follows the mount options, which
-  stay under 1 MiB. A larger `Size` is refused with `EINVAL`, but the mount
-  never sends one.
+  stay under 1 MiB, so the mount never sends a larger `Size`. A client that
+  sends one directly gets a parameter error, not an errno: HTTP answers 400,
+  and the websocket answers with a fault for that call.
 
 ### L11. One copy (`MaxCopy`, 1 GiB)
 

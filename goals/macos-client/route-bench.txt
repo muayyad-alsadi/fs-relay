@@ -42,3 +42,9 @@ geomean                                            ²               +0.00%      
                             │ /tmp/claude-1000/A.txt │       /tmp/claude-1000/B.txt        │
                             │       allocs/op        │ allocs/op   vs base                 │
 Route/below/read/splice                 0.000 ± 0%     0.000 ± 0%  
+
+# The allocs/op table above was cut off when this file was saved, and the raw
+# A.txt and B.txt runs were not kept. The B/op table shows 0 in all 12 rows for
+# both trees. The later eight-call runs, route-bench-main.txt and
+# route-bench-branch.txt, keep their raw lines: all 96 lines in each show
+# 0 allocs/op.

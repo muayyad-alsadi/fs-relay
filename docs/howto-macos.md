@@ -40,22 +40,27 @@ The `xattr` line is needed because the program is not notarized by Apple. Withou
 
 ## 3. Mount
 
-Start the server on your Linux machine first. It listens on `127.0.0.1:8080` by default, which only that machine can reach. For a Mac to connect, start it on an address the Mac can reach, for example:
+Start the server on your Linux machine first. Create the folder for the namespace before you start it; the server never creates one, and a mount of a missing namespace is refused. The server listens on `127.0.0.1:8080` by default, which only that machine can reach. For a Mac to connect, start it on an address the Mac can reach, for example:
 
 ```bash
-fs-relay -listen 0.0.0.0:8080
+mkdir -p data/demo
+fs-relay -listen 0.0.0.0:8080 -data data
 ```
+
+With no token flag, the server makes a random token and prints it when it starts, as `fs-relay: token <value>`. Copy the value. The Mac must use the same token.
 
 The token is the only access control, and traffic is plain HTTP, with no TLS. Use it on a trusted network only, and choose a long random token.
 
 Then, on the Mac:
 
 ```bash
+install -d -m 700 ~/.config/fs-relay
+(umask 077; pbpaste > ~/.config/fs-relay/token)
 mkdir -p ~/fs-relay
-fs-relay-bind -url http://127.0.0.1:8080 -ns demo -token local-demo ~/fs-relay
+fs-relay-bind -url http://192.0.2.10:8080 -ns demo -token-file ~/.config/fs-relay/token ~/fs-relay
 ```
 
-Put your Linux machine's address (not `127.0.0.1`),  namespace name, and token in place of the example values. The folder must exist and be empty. `fs-relay-bind -h` lists every flag. The command stays in the foreground; press Ctrl-C to unmount.
+The second line saves the token you copied into a file that only you can read. Put your Linux machine's address in place of `192.0.2.10`, and your namespace name in place of `demo`. To keep the same token across server restarts, save it on the server too and start it with `-token-file`. The folder must exist and be empty. `fs-relay-bind -h` lists every flag. The command stays in the foreground; press Ctrl-C to unmount.
 
 ## 4. Unmount
 
