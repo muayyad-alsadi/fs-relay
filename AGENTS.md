@@ -34,6 +34,9 @@ RFC 2119 and RFC 8174. When you depart from a SHOULD, say so and why in the PR.
   (`copy` with `content`), deletes (`file: state: absent`), and every
   edit you would make with `Write`, `Edit`, `sed`, `rm`, or a Python
   heredoc.
+  A delete MUST be `file: {path: P, state: absent}`, never `rm -rf`:
+  the agent's safety check can block `rm -rf` on a path it cannot
+  read, such as a path in a variable.
   - It is idempotent: a second run reports `Changed 0`.
   - One batch can loop, find, edit, and report.
   - Put many tasks in one batch: one round trip.
@@ -75,9 +78,9 @@ RFC 2119 and RFC 8174. When you depart from a SHOULD, say so and why in the PR.
       `sed -n '12,20p' FILE > "$d/1.old"`.
     - MUST use `printf` for text without a final newline, or with CRLF:
       `printf '%s' 'text' > "$d/1.new"`. A delete: `: > "$d/1.new"`.
-    - MUST pass the folder with `ap.py -e "d=$d"`, MUST keep the batch
-      tag quoted (`<<'YML'`), and MUST remove the folder after the
-      batch: `rm -rf "$d"`.
+    - MUST pass the folder with `ap.py -e "d=$d"`, and MUST keep the
+      batch tag quoted (`<<'YML'`). After the last run, MUST remove
+      the folder with `ap.py`, not `rm -rf` (see the example).
     - MUST change text with the `text_replace` role, and MUST make a
       new file with `copy: {src: '{{ d }}/f', dest: PATH}`. MUST NOT
       put literal text in `replace:`, `content:`, `block:`, or `line:`.
@@ -139,7 +142,7 @@ AP_TEXT_END
     fail_msg: an edit did not land
   when: not ansible_check_mode
 YML
-rm -rf "$d"
+.agents/ap.py -e "d=$d" <<<'- file: {path: "{{ d }}", state: absent}'
 ```
 
 ```bash
