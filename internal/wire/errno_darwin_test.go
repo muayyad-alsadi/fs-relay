@@ -22,6 +22,7 @@ func TestDarwinErrnoToWire(t *testing.T) {
 	}{
 		{"EAGAIN", syscall.EAGAIN, 11},
 		{"EDEADLK", syscall.EDEADLK, 35},
+		{"success", 0, 0},
 		{"ENOATTR", syscall.ENOATTR, 61},
 		{"ENODATA", syscall.ENODATA, 61},
 		{"ENOTSUP", syscall.ENOTSUP, 95},

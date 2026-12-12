@@ -46,6 +46,7 @@ func invertErrno(fwd map[uint32]syscall.Errno, extra map[syscall.Errno]uint32) m
 // linuxErrno maps Linux errno numbers (literals, since the macOS build has
 // no Linux constants) to the macOS constants of the same meaning.
 var linuxErrno = map[uint32]syscall.Errno{
+	0:   0, // success: a reply with no error
 	1:   syscall.EPERM,
 	2:   syscall.ENOENT,
 	3:   syscall.ESRCH,
