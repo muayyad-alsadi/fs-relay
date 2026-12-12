@@ -136,3 +136,10 @@ func child(t *Tree, ns string, parent uint64, name string) (rel, abs string, err
 	abs, err = t.abs(ns, rel)
 	return rel, abs, err
 }
+
+// childKey is child with rel as the inode map keys it: the stored
+// spelling, on a volume that finds one file by many spellings.
+func childKey(t *Tree, ns string, parent uint64, name string) (rel, abs string, err error) {
+	rel, abs, err = child(t, ns, parent, name)
+	return storedRel(rel, abs), abs, err
+}

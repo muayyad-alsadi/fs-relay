@@ -1,0 +1,79 @@
+go test -run '^$' -bench '.' -benchmem -count 10 ./internal/local ./internal/wire ./cmd/fs-relay
+goos: linux
+goarch: amd64
+pkg: fs-relay/internal/local
+cpu: 13th Gen Intel(R) Core(TM) i7-1365U
+BenchmarkLookup-12     	   14246	     87041 ns/op	   12320 B/op	     153 allocs/op
+BenchmarkLookup-12     	   13884	     85102 ns/op	   12224 B/op	     153 allocs/op
+BenchmarkLookup-12     	   13981	     86136 ns/op	   12320 B/op	     153 allocs/op
+BenchmarkLookup-12     	   14145	     85132 ns/op	   12320 B/op	     153 allocs/op
+BenchmarkLookup-12     	   13670	     85485 ns/op	   12320 B/op	     153 allocs/op
+BenchmarkLookup-12     	   13995	     90880 ns/op	   12320 B/op	     153 allocs/op
+BenchmarkLookup-12     	   13802	     86493 ns/op	   12320 B/op	     153 allocs/op
+BenchmarkLookup-12     	   13788	     83802 ns/op	   12320 B/op	     153 allocs/op
+BenchmarkLookup-12     	   13976	     84928 ns/op	   12320 B/op	     153 allocs/op
+BenchmarkLookup-12     	   13665	     87248 ns/op	   12320 B/op	     153 allocs/op
+BenchmarkResolve/resolve-12         	    8737	    124960 ns/op	   13880 B/op	      97 allocs/op
+BenchmarkResolve/resolve-12         	   10000	    129263 ns/op	   13880 B/op	      97 allocs/op
+BenchmarkResolve/resolve-12         	    9849	    122139 ns/op	   13880 B/op	      97 allocs/op
+BenchmarkResolve/resolve-12         	    9129	    125394 ns/op	   13880 B/op	      97 allocs/op
+BenchmarkResolve/resolve-12         	    9706	    125788 ns/op	   13880 B/op	      97 allocs/op
+BenchmarkResolve/resolve-12         	    8956	    120880 ns/op	   13880 B/op	      97 allocs/op
+BenchmarkResolve/resolve-12         	   10000	    124739 ns/op	   13880 B/op	      97 allocs/op
+BenchmarkResolve/resolve-12         	    9705	    122372 ns/op	   13880 B/op	      97 allocs/op
+BenchmarkResolve/resolve-12         	    9848	    121553 ns/op	   13880 B/op	      97 allocs/op
+BenchmarkResolve/resolve-12         	   10000	    122133 ns/op	   13880 B/op	      97 allocs/op
+BenchmarkResolve/lookup_x32-12      	     546	   2169014 ns/op	  331130 B/op	    3233 allocs/op
+BenchmarkResolve/lookup_x32-12      	     490	   2169180 ns/op	  331131 B/op	    3233 allocs/op
+BenchmarkResolve/lookup_x32-12      	     538	   2131773 ns/op	  331130 B/op	    3233 allocs/op
+BenchmarkResolve/lookup_x32-12      	     544	   2293005 ns/op	  331130 B/op	    3233 allocs/op
+BenchmarkResolve/lookup_x32-12      	     520	   2178070 ns/op	  331130 B/op	    3233 allocs/op
+BenchmarkResolve/lookup_x32-12      	     523	   2177489 ns/op	  331131 B/op	    3233 allocs/op
+BenchmarkResolve/lookup_x32-12      	     559	   2106122 ns/op	  331140 B/op	    3233 allocs/op
+BenchmarkResolve/lookup_x32-12      	     532	   2183633 ns/op	  331130 B/op	    3233 allocs/op
+BenchmarkResolve/lookup_x32-12      	     541	   2290572 ns/op	  331130 B/op	    3233 allocs/op
+BenchmarkResolve/lookup_x32-12      	     501	   2189471 ns/op	  331130 B/op	    3233 allocs/op
+PASS
+ok  	fs-relay/internal/local	49.314s
+goos: linux
+goarch: amd64
+pkg: fs-relay/internal/wire
+cpu: 13th Gen Intel(R) Core(TM) i7-1365U
+BenchmarkParamsRoundTrip/lookup-12         	  478848	      2469 ns/op	    1072 B/op	      10 allocs/op
+BenchmarkParamsRoundTrip/lookup-12         	  453481	      2499 ns/op	    1072 B/op	      10 allocs/op
+BenchmarkParamsRoundTrip/lookup-12         	  423472	      2450 ns/op	    1072 B/op	      10 allocs/op
+BenchmarkParamsRoundTrip/lookup-12         	  434456	      2456 ns/op	    1072 B/op	      10 allocs/op
+BenchmarkParamsRoundTrip/lookup-12         	  421465	      2538 ns/op	    1072 B/op	      10 allocs/op
+BenchmarkParamsRoundTrip/lookup-12         	  459139	      2461 ns/op	    1072 B/op	      10 allocs/op
+BenchmarkParamsRoundTrip/lookup-12         	  492866	      2458 ns/op	    1072 B/op	      10 allocs/op
+BenchmarkParamsRoundTrip/lookup-12         	  427282	      2440 ns/op	    1072 B/op	      10 allocs/op
+BenchmarkParamsRoundTrip/lookup-12         	  485984	      2548 ns/op	    1072 B/op	      10 allocs/op
+BenchmarkParamsRoundTrip/lookup-12         	  426562	      2489 ns/op	    1072 B/op	      10 allocs/op
+BenchmarkParamsRoundTrip/read-12           	  464952	      2488 ns/op	    1056 B/op	       9 allocs/op
+BenchmarkParamsRoundTrip/read-12           	  412837	      2482 ns/op	    1056 B/op	       9 allocs/op
+BenchmarkParamsRoundTrip/read-12           	  421520	      2506 ns/op	    1056 B/op	       9 allocs/op
+BenchmarkParamsRoundTrip/read-12           	  468589	      2513 ns/op	    1056 B/op	       9 allocs/op
+BenchmarkParamsRoundTrip/read-12           	  439186	      2552 ns/op	    1056 B/op	       9 allocs/op
+BenchmarkParamsRoundTrip/read-12           	  516033	      2540 ns/op	    1056 B/op	       9 allocs/op
+BenchmarkParamsRoundTrip/read-12           	  434223	      2495 ns/op	    1056 B/op	       9 allocs/op
+BenchmarkParamsRoundTrip/read-12           	  413308	      2517 ns/op	    1056 B/op	       9 allocs/op
+BenchmarkParamsRoundTrip/read-12           	  476922	      2509 ns/op	    1056 B/op	       9 allocs/op
+BenchmarkParamsRoundTrip/read-12           	  415278	      2441 ns/op	    1056 B/op	       9 allocs/op
+PASS
+ok  	fs-relay/internal/wire	27.612s
+goos: linux
+goarch: amd64
+pkg: fs-relay/cmd/fs-relay
+cpu: 13th Gen Intel(R) Core(TM) i7-1365U
+BenchmarkRawRead-12    	    3232	    369345 ns/op	2661.57 MB/s	     881 B/op	      20 allocs/op
+BenchmarkRawRead-12    	    2877	    384206 ns/op	2558.63 MB/s	     880 B/op	      20 allocs/op
+BenchmarkRawRead-12    	    3202	    377565 ns/op	2603.63 MB/s	     880 B/op	      20 allocs/op
+BenchmarkRawRead-12    	    2883	    367345 ns/op	2676.06 MB/s	     880 B/op	      20 allocs/op
+BenchmarkRawRead-12    	    2826	    374350 ns/op	2625.99 MB/s	     880 B/op	      20 allocs/op
+BenchmarkRawRead-12    	    3271	    367152 ns/op	2677.48 MB/s	     880 B/op	      20 allocs/op
+BenchmarkRawRead-12    	    2950	    374252 ns/op	2626.68 MB/s	     880 B/op	      20 allocs/op
+BenchmarkRawRead-12    	    2877	    380287 ns/op	2585.00 MB/s	     881 B/op	      20 allocs/op
+BenchmarkRawRead-12    	    2995	    369674 ns/op	2659.21 MB/s	     880 B/op	      20 allocs/op
+BenchmarkRawRead-12    	    3276	    365422 ns/op	2690.15 MB/s	     880 B/op	      20 allocs/op
+PASS
+ok  	fs-relay/cmd/fs-relay	11.396s

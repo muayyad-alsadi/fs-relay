@@ -1,10 +1,7 @@
 package main
 
 import (
-	"archive/tar"
-	"bytes"
 	"cmp"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -458,7 +455,7 @@ func runSelfUpdate(ctx context.Context, cfg updateConfig) error {
 		fmt.Fprintf(cfg.Stdout, "fs-relay %s is already up to date (%s)\n", cfg.CurrentVersion, rel.TagName)
 		return nil
 	}
-	assetName := fmt.Sprintf("fs-relay-%s-%s.tar.gz", cfg.GOOS, cfg.GOARCH)
+	assetName := serverAssetName(cfg)
 	assetURL, wantSum, err := resolveAssetAndChecksum(ctx, cfg, rel, assetName)
 	if err != nil {
 		return err
@@ -467,7 +464,7 @@ func runSelfUpdate(ctx context.Context, cfg updateConfig) error {
 	if err != nil {
 		return err
 	}
-	bins, err := extractTarGzBinaries(tarBytes)
+	bins, err := extractServerArchive(tarBytes)
 	if err != nil {
 		return err
 	}
@@ -555,41 +552,6 @@ func downloadVerifiedAsset(ctx context.Context, cfg updateConfig, url, wantHex s
 		return nil, fmt.Errorf("update checksum mismatch: got %s, want %s", gotHex, wantHex)
 	}
 	return data, nil
-}
-
-func extractTarGzBinaries(tarGz []byte) (map[string][]byte, error) {
-	gz, err := gzip.NewReader(bytes.NewReader(tarGz))
-	if err != nil {
-		return nil, fmt.Errorf("update archive: %w", err)
-	}
-	defer gz.Close()
-	tr := tar.NewReader(gz)
-	bins := map[string][]byte{}
-	for {
-		hdr, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("update archive: %w", err)
-		}
-		base := filepath.Base(hdr.Name)
-		if base != "fs-relay" && base != "fs-relay-bind" {
-			continue
-		}
-		if (hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA) || hdr.Size <= 0 || hdr.Size > maxReleaseAssetBytes {
-			return nil, fmt.Errorf("update archive: invalid %s entry", base)
-		}
-		b := make([]byte, hdr.Size)
-		if _, err := io.ReadFull(tr, b); err != nil {
-			return nil, fmt.Errorf("update archive %s: %w", base, err)
-		}
-		bins[base] = b
-	}
-	if len(bins["fs-relay"]) == 0 {
-		return nil, errors.New("update archive: missing fs-relay binary")
-	}
-	return bins, nil
 }
 
 func companionPath(exePath string) string {

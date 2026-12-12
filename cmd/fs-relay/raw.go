@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -53,7 +52,7 @@ func rawLimits(tree *local.Tree) (int, int) {
 	if err != nil || blk <= 0 {
 		blk = 4096
 	}
-	return wire.RawLimits(blk, local.PipeCapacity(wire.MaxWrite))
+	return wire.RawLimits(blk, rawBufCap(wire.MaxWrite))
 }
 
 func serveRaw(h *hub, tree *local.Tree, set *rawSet, min, max int, w http.ResponseWriter, r *http.Request) {
@@ -75,7 +74,7 @@ func serveRaw(h *hub, tree *local.Tree, set *rawSet, min, max int, w http.Respon
 		return
 	}
 	defer conn.Close()
-	pipe, err := local.NewPipe(max + wire.RawSpare)
+	pipe, err := newRawBuf(conn, max)
 	if err != nil {
 		return
 	}
@@ -122,7 +121,7 @@ func hijackRaw(w http.ResponseWriter, min, max int) (net.Conn, syscall.RawConn, 
 	return conn, rc, true
 }
 
-func rawLoop(h *hub, tree *local.Tree, ns string, conn net.Conn, rc syscall.RawConn, pipe *local.Pipe, max int) {
+func rawLoop(h *hub, tree *local.Tree, ns string, conn net.Conn, rc syscall.RawConn, pipe *rawBuf, max int) {
 	hdr := make([]byte, wire.RawReqLen)
 	for {
 		if _, err := io.ReadFull(conn, hdr); err != nil {
@@ -138,7 +137,7 @@ func rawLoop(h *hub, tree *local.Tree, ns string, conn net.Conn, rc syscall.RawC
 	}
 }
 
-func rawOne(h *hub, tree *local.Tree, ns string, rc syscall.RawConn, pipe *local.Pipe, req wire.RawRequest) error {
+func rawOne(h *hub, tree *local.Tree, ns string, rc syscall.RawConn, pipe *rawBuf, req wire.RawRequest) error {
 	switch req.Op {
 	case wire.RawRead:
 		return rawRead(tree, ns, rc, pipe, req)
@@ -147,34 +146,6 @@ func rawOne(h *hub, tree *local.Tree, ns string, rc syscall.RawConn, pipe *local
 	default:
 		return wire.ErrParams
 	}
-}
-
-func rawRead(tree *local.Tree, ns string, rc syscall.RawConn, pipe *local.Pipe, req wire.RawRequest) error {
-	n, err := tree.SpliceRead(context.Background(), ns, req.Inode, req.Fh, req.Offset, int(req.Length), pipe)
-	if err != nil {
-		_ = pipe.Reset()
-		return rawStatus(rc, err)
-	}
-	if err := rawReply(rc, 0, n, n > 0); err != nil {
-		return err
-	}
-	if n == 0 {
-		return nil
-	}
-	return spliceOut(rc, pipe.ReadFd(), n)
-}
-
-func rawWrite(h *hub, tree *local.Tree, ns string, rc syscall.RawConn, pipe *local.Pipe, req wire.RawRequest) error {
-	if err := spliceIn(rc, pipe.WriteFd(), int(req.Length)); err != nil {
-		return err
-	}
-	n, err := tree.SpliceWrite(context.Background(), ns, req.Fh, req.Offset, pipe, int(req.Length))
-	if err != nil {
-		_ = pipe.Reset()
-		return rawStatus(rc, err)
-	}
-	publishCall(h, tree, ns, wire.Write, wire.Params{Namespace: ns, Fh: req.Fh}, nil)
-	return rawReply(rc, 0, n, false)
 }
 
 func rawStatus(rc syscall.RawConn, err error) error {
@@ -191,12 +162,12 @@ func errnoCode(err error) syscall.Errno {
 
 func rawReply(rc syscall.RawConn, errno syscall.Errno, n int, more bool) error {
 	var buf [wire.RawRepLen]byte
-	if err := wire.PutRawReply(buf[:], wire.RawReply{Errno: uint32(errno), Length: uint32(n)}); err != nil {
+	if err := wire.PutRawReply(buf[:], wire.RawReply{Errno: wire.ErrnoToWire(errno), Length: uint32(n)}); err != nil {
 		return err
 	}
 	flags := 0
 	if more {
-		flags = unix.MSG_MORE
+		flags = msgMore
 	}
 	return sendAll(rc, buf[:], flags)
 }
@@ -226,34 +197,4 @@ func sendAll(rc syscall.RawConn, b []byte, flags int) error {
 		return err
 	}
 	return opErr
-}
-
-func spliceIn(rc syscall.RawConn, wfd, n int) error {
-	fd, err := dupRaw(rc)
-	if err != nil {
-		return err
-	}
-	defer unix.Close(fd)
-	return local.SpliceMove(context.Background(), fd, wfd, n, fd, unix.POLLIN)
-}
-
-func spliceOut(rc syscall.RawConn, rfd, n int) error {
-	fd, err := dupRaw(rc)
-	if err != nil {
-		return err
-	}
-	defer unix.Close(fd)
-	return local.SpliceMove(context.Background(), rfd, fd, n, fd, unix.POLLOUT)
-}
-
-func dupRaw(rc syscall.RawConn) (int, error) {
-	var fd int
-	var opErr error
-	err := rc.Control(func(s uintptr) {
-		fd, opErr = unix.Dup(int(s))
-	})
-	if err != nil {
-		return -1, err
-	}
-	return fd, opErr
 }

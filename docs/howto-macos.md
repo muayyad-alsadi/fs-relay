@@ -1,6 +1,6 @@
 # fs-relay on a Mac
 
-The server, `fs-relay`, runs on Linux. A Mac runs only the mount, `fs-relay-bind`. It shows one namespace from your server as a folder.
+A Mac can run the mount, `fs-relay-bind`, the server, `fs-relay`, or both. The mount shows one namespace from a server as a folder. The server shares a folder of the Mac with other machines. Steps 1 to 5 set up the mount. Step 6 sets up the server; it does not need macFUSE.
 
 This page takes about ten minutes, plus two restarts on an Apple silicon Mac.
 
@@ -23,15 +23,15 @@ Check that the install worked. This file must exist:
 ls /Library/Filesystems/macfuse.fs/Contents/Resources/mount_macfuse
 ```
 
-## 2. Install fs-relay-bind
+## 2. Install fs-relay-bind and fs-relay
 
-Download `fs-relay-macos-universal.zip` from the [releases page](https://github.com/muayyad-alsadi/fs-relay/releases). One file serves Apple silicon and Intel Macs.
+Download `fs-relay-macos-universal.zip` from the [releases page](https://github.com/muayyad-alsadi/fs-relay/releases). One file serves Apple silicon and Intel Macs. It holds the mount, `fs-relay-bind`, and the server, `fs-relay`.
 
 ```bash
 ditto -x -k fs-relay-macos-universal.zip .
-xattr -d com.apple.quarantine fs-relay-bind
+xattr -d com.apple.quarantine fs-relay-bind fs-relay
 mkdir -p ~/.local/bin
-mv fs-relay-bind ~/.local/bin/
+mv fs-relay-bind fs-relay ~/.local/bin/
 ```
 
 Installing in `~/.local/bin` lets you update later without `sudo`. Add that folder to your `PATH` if it is not there already.
@@ -40,7 +40,7 @@ The `xattr` line is needed because the program is not notarized by Apple. Withou
 
 ## 3. Mount
 
-Start the server on your Linux machine first. Create the folder for the namespace before you start it; the server never creates one, and a mount of a missing namespace is refused. The server listens on `127.0.0.1:8080` by default, which only that machine can reach. For a Mac to connect, start it on an address the Mac can reach, for example:
+Start the server first, on a Linux machine or on a Mac (step 6). Create the folder for the namespace before you start it; the server never creates one, and a mount of a missing namespace is refused. The server listens on `127.0.0.1:8080` by default, which only that machine can reach. For a Mac to connect, start it on an address the Mac can reach, for example:
 
 ```bash
 mkdir -p data/demo
@@ -78,6 +78,22 @@ fs-relay-bind update
 
 The update finds where `fs-relay-bind` is installed from how you ran it. If you can write to that folder (for example `~/.local/bin`), it updates in place and needs no `sudo`. If you cannot (for example `/usr/local/bin`), it stops and tells you to run the same command again with `sudo`. It never runs `sudo` for you.
 
+`fs-relay update` updates the server the same way. It also updates `fs-relay-bind` when that is in the same folder.
+
+## 6. Run the server on a Mac
+
+The server needs no macFUSE, no kernel extension, and no `sudo`. Make a folder for each namespace, then start it:
+
+```bash
+mkdir -p ~/fs-relay-data/demo
+fs-relay -listen 0.0.0.0:8080 -data ~/fs-relay-data
+```
+
+- The first time it listens on a network address, macOS can ask whether to accept incoming connections. Allow it, or other machines cannot connect.
+- A data folder under `~/Documents`, `~/Desktop`, or on an external disk needs Full Disk Access for the terminal or for `fs-relay` (System Settings, Privacy & Security). Without it, files there fail with a permission error.
+- A Mac disk ignores letter case and the Unicode form of names by default: `Foo` and `foo` are one file. Linux mounts of this server see one file for each name that the disk stores. Two names that differ only in case cannot exist side by side, as on any Mac folder.
+- The server stays in the foreground. To start it at login, use a `launchd` agent; this guide does not cover that.
+
 ## Messages you may see
 
 - macFUSE is not installed: do step 1. If it is installed, restart and check that the helper file above exists.
@@ -92,3 +108,4 @@ The update finds where `fs-relay-bind` is installed from how you ran it. If you 
 - Extended attributes are not supported.
 - Finder's metadata files (`._*` and `.DS_Store`) are refused, so they never reach the server.
 - Spotlight can scan the share and make it slow. Put an empty file named `.metadata_never_index` at the share root to keep it off.
+- A Mac server serves large reads with one memory copy. Linux uses a faster path that avoids the copy.

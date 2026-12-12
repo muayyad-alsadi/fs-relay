@@ -1,20 +1,50 @@
-package main
+package wire
 
 import "syscall"
 
-// fromWireErrno returns the errno for a wire code. The wire carries the
-// Linux numbers, which differ from macOS for many errors (EAGAIN is 11 on
-// Linux and 35 here), so each is looked up in linuxErrno. A number the table
-// does not know becomes EIO.
-func fromWireErrno(code uint32) syscall.Errno {
+// codeEIO is the Linux EIO, the code for any error the other side cannot
+// name.
+const codeEIO = 5
+
+// ErrnoToWire returns the wire code of a macOS errno. The wire carries the
+// Linux numbers. A macOS errno with no Linux code becomes EIO.
+func ErrnoToWire(e syscall.Errno) uint32 {
+	if code, ok := hostErrno[e]; ok {
+		return code
+	}
+	return codeEIO
+}
+
+// ErrnoFromWire returns the macOS errno of a wire code. The wire carries
+// the Linux numbers, which differ from macOS for many errors (EAGAIN is 11
+// on Linux and 35 here). A code the table does not know becomes EIO.
+func ErrnoFromWire(code uint32) syscall.Errno {
 	if e, ok := linuxErrno[code]; ok {
 		return e
 	}
 	return syscall.EIO
 }
 
-// linuxErrno maps Linux errno numbers (literals, since the macOS build has no
-// Linux constants) to the macOS constants of the same meaning.
+// hostErrno is linuxErrno turned around, plus the macOS errors that share
+// one Linux code with another macOS error.
+var hostErrno = invertErrno(linuxErrno, map[syscall.Errno]uint32{
+	syscall.EOPNOTSUPP: 95, // macOS has ENOTSUP (45) and EOPNOTSUPP (102)
+	syscall.ENODATA:    61,
+})
+
+func invertErrno(fwd map[uint32]syscall.Errno, extra map[syscall.Errno]uint32) map[syscall.Errno]uint32 {
+	out := make(map[syscall.Errno]uint32, len(fwd)+len(extra))
+	for code, e := range fwd {
+		out[e] = code
+	}
+	for e, code := range extra {
+		out[e] = code
+	}
+	return out
+}
+
+// linuxErrno maps Linux errno numbers (literals, since the macOS build has
+// no Linux constants) to the macOS constants of the same meaning.
 var linuxErrno = map[uint32]syscall.Errno{
 	1:   syscall.EPERM,
 	2:   syscall.ENOENT,

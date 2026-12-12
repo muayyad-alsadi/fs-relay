@@ -8,13 +8,13 @@ import (
 	"fs-relay/internal/local"
 )
 
-func newTestTree(t *testing.T) *local.Tree {
+func newTestTree(t testing.TB) *local.Tree {
 	t.Helper()
 	tree, _ := newTestTreeDir(t)
 	return tree
 }
 
-func newTestTreeDir(t *testing.T) (*local.Tree, string) {
+func newTestTreeDir(t testing.TB) (*local.Tree, string) {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "demo"), 0o755); err != nil {

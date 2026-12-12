@@ -214,7 +214,7 @@ func (n *node) Mkdir(ctx context.Context, name string, mode uint32, out *fuse.En
 }
 
 func (n *node) Create(ctx context.Context, name string, flags, mode uint32, out *fuse.EntryOut) (*fs.Inode, fs.FileHandle, uint32, syscall.Errno) {
-	res, errno := n.callName(ctx, wire.Create, name, wire.Params{Name: name, Mode: mode, Flags: flags})
+	res, errno := n.callName(ctx, wire.Create, name, wire.Params{Name: name, Mode: mode, Flags: wire.OpenToWire(flags)})
 	if errno != 0 {
 		return nil, nil, 0, errno
 	}
@@ -239,7 +239,7 @@ func (n *node) Rename(ctx context.Context, name string, newParent fs.InodeEmbedd
 		return syscall.EXDEV
 	}
 	_, errno := n.call(ctx, wire.Rename, wire.Params{
-		NewInode: parent.ino, Name: name, NewName: newName, Flags: flags,
+		NewInode: parent.ino, Name: name, NewName: newName, Flags: wire.RenameToWire(flags),
 	})
 	return errno
 }
@@ -265,7 +265,7 @@ func (n *node) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint32, s
 	if readOnly(flags) {
 		return &handle{c: n.c, n: n, ino: n.ino, local: true}, fuse.FOPEN_KEEP_CACHE, 0
 	}
-	res, errno := n.call(ctx, wire.Open, wire.Params{Flags: flags})
+	res, errno := n.call(ctx, wire.Open, wire.Params{Flags: wire.OpenToWire(flags)})
 	if errno != 0 {
 		return nil, 0, errno
 	}

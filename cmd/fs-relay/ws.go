@@ -144,7 +144,7 @@ func wsBody(id uint64, res wire.Result, err error) ([]byte, error) {
 	}
 	var n syscall.Errno
 	if errors.As(err, &n) && n != 0 {
-		return wire.MarshalReplyError(id, wire.Error{Code: uint32(n), Message: n.Error()})
+		return wire.MarshalReplyError(id, wire.Error{Code: wire.ErrnoToWire(n), Message: n.Error()})
 	}
 	return wire.MarshalFault(id, http.StatusText(http.StatusInternalServerError))
 }

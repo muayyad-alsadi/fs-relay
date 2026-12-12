@@ -20,9 +20,33 @@ test *args="./...":
 race *args="./...":
     go test -race {{ args }}
 
-# rewrite every Go file with gofmt
-fmt:
+# format every Go file in place, then fail on new complexity debt (ripwire --quality-delta vs HEAD)
+lint:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    command -v ripwire >/dev/null 2>&1 || { echo "lint: ripwire is required: https://github.com/redhat-et/ripwire/releases" >&2; exit 1; }
     gofmt -w .
+    # ripwire fails (exit 2) only when existing code gets worse; also fail on
+    # a new function over the complexity or nesting bar. Generated code and CI YAML are skipped.
+    out="$(ripwire . --quality-delta --exclude=_generated.go --exclude=.github/workflows/ --legend=compact)" || { printf '%s\n' "$out"; echo "lint: fix the gating rows. Only a human may accept one: just ack KIND PATH \"REASON\"" >&2; exit 1; }
+    printf '%s\n' "$out"
+    if grep -Eo '<r kind="(complexity|nesting)"[^>]*>' <<< "$out" | grep -q .; then
+        echo "lint: a function is over the complexity or nesting bar; split it (docs/agents/golang.md)" >&2
+        exit 1
+    fi
+    # every accepted finding added on this branch must give a checkable reason
+    base="$(git merge-base HEAD main 2>/dev/null || git rev-parse HEAD)"
+    python3 scripts/ack.py --check "$base"
+
+# humans only: accept the open ripwire rows of one KIND in one PATH; the reason must name a record (L5, #12, docs/...)
+[positional-arguments]
+ack kind path reason:
+    @python3 scripts/ack.py "$@"
+
+# the most complex functions under a path, from ripwire; e.g. just complexity cmd/fs-relay-bind 10
+[positional-arguments]
+complexity path top="10":
+    @python3 scripts/complexity.py "$@"
 
 # gofmt, vet, and unit tests
 check:
@@ -39,6 +63,38 @@ verify:
 # benchmarks, no tests; e.g. just bench RouteSpread ./cmd/fs-relay-bind 10
 bench pattern="." pkgs="./cmd/fs-relay-bind ./internal/wire ./internal/local" count="10":
     go test -run '^$' -bench {{ quote(pattern) }} -benchmem -count {{ count }} {{ pkgs }}
+# BEGIN ap: sizes
+
+# compiled size of functions in the server binary, and the compiler's
+# inline choices for them; e.g. just sizes 'rawRead|openFlags'
+sizes pattern:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    bin=$(mktemp)
+    trap 'rm -f "$bin"' EXIT
+    go build -trimpath -o "$bin" ./cmd/fs-relay
+    go tool nm -size -sort address "$bin" | grep -E {{ quote(pattern) }} | awk '{print $2, $3, $4}' | sort -k3
+    go build -gcflags=-m -o /dev/null ./cmd/fs-relay ./internal/local 2>&1 | grep -E {{ quote(pattern) }} | grep -E 'can inline|inlining call' | sort -u
+# END ap: sizes
+# BEGIN ap: sizes-diff
+
+# compiled size of every server function against another revision; only
+# changed rows print; e.g. just sizes-diff main
+sizes-diff rev:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export LC_ALL=C
+    tmp=$(mktemp -d)
+    trap 'git worktree remove --force "$tmp/base" >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
+    git worktree add -q --detach "$tmp/base" {{ quote(rev) }}
+    (cd "$tmp/base" && go build -trimpath -o "$tmp/old" ./cmd/fs-relay)
+    go build -trimpath -o "$tmp/new" ./cmd/fs-relay
+    for v in old new; do
+        go tool nm -size "$tmp/$v" | awk '$3=="T"||$3=="t"{print $4, $2}' | grep -E '^(main\.|fs-relay/internal/)' | sort > "$tmp/$v.sz"
+    done
+    echo "function old new ($(wc -l < "$tmp/old.sz") functions at {{ rev }})"
+    join -a1 -a2 -e MISSING -o 0,1.2,2.2 "$tmp/old.sz" "$tmp/new.sz" | awk '$2!=$3'
+# END ap: sizes-diff
 
 # remove built binaries, test binaries, and dist/
 clean:
@@ -53,6 +109,7 @@ fs-relay-bind ./cmd/fs-relay-bind
 
 # name and package, one pair per line. Each becomes one file in the macOS zip.
 darwin_bins := "
+fs-relay ./cmd/fs-relay
 fs-relay-bind ./cmd/fs-relay-bind
 "
 
@@ -67,14 +124,18 @@ darwin-slices:
     just _darwin-slice arm64
     just _darwin-slice amd64
 
-# go vet of the Darwin client packages, both architectures
+# go vet of every package for Darwin, both architectures
 check-darwin:
-    GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go vet ./cmd/fs-relay-bind ./internal/client ./internal/wire
-    GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go vet ./cmd/fs-relay-bind ./internal/client ./internal/wire
+    GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go vet ./...
+    GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go vet ./...
 
 # client tests under the race detector; runs on macOS
 test-client:
     go test -race ./cmd/fs-relay-bind ./internal/client ./internal/wire
+
+# server tests under the race detector; runs on macOS
+test-server:
+    go test -race ./cmd/fs-relay ./internal/local ./internal/wire
 
 # one universal (arm64 + amd64) binary per darwin_bins entry, zipped; needs macOS
 macos-zip:
@@ -103,6 +164,11 @@ checksums:
     else
         shasum -a 256 "${files[@]}" > checksums.txt
     fi
+
+# move docs/changelog.d/<slug>.md fragments into CHANGELOG.md; e.g. just collect-changelog v0.3.1 slug1 slug2
+[positional-arguments]
+collect-changelog version +slugs:
+    @python3 scripts/collect_changelog.py "$@"
 
 # regenerate internal/wire/fsrelay_generated.go from the schema
 flatc:
