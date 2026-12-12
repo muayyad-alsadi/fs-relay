@@ -253,13 +253,24 @@ This is what SQLite's rollback journal needs (SHARED, RESERVED and EXCLUSIVE byt
 
 ## macOS client
 
-`fs-relay-bind` runs on macOS through the macFUSE kernel extension. The server stays on Linux. `docs/howto-macos.md` is the install guide.
+`fs-relay-bind` runs on macOS through the macFUSE kernel extension. The server also runs on macOS; see "macOS server". `docs/howto-macos.md` is the install guide.
 
 - Locks. On macFUSE 5.5.0 or newer, `fcntl` and `flock` locks reach the server and are shared with every other mount of the namespace, as on Linux. Before that, or when the kernel offers no lock capability, a lock is held by that Mac only, and the mount prints one warning at start. macFUSE 5.5.0 negotiates POSIX (`fcntl`) and BSD (`flock`) locks separately. If only one family is enabled, requests for the other return `ENOTSUP` on the Mac and never reach the server, and no warning is printed, because the mount warns only when neither is offered. Timed locks and PID-filtered lock queries are not supported.
 - Coherence. If the cache notification does nothing on this bridge, a change from another mount shows within the 1s attribute and entry timeout.
 - Finder files. The mount passes `noappledouble`. `._*` and `.DS_Store` files are refused and never reach the server.
 - `statfs` is answered on the Mac from a 1s cache.
 - Large reads use one buffer copy, since macOS has no `splice(2)`. Extended attributes are off, as on Linux.
+
+## macOS server
+
+`fs-relay` runs on macOS with no macFUSE. The wire is the same as on Linux.
+
+- Numbers. errno, open flags, and rename flags travel as the Linux values. The Mac server converts at its edge; an errno with no Linux number becomes `EIO`. `RENAME_NOREPLACE` is `renamex_np(RENAME_EXCL)`.
+- Raw connection. macOS has no `splice(2)`. A raw read is one buffered read and one send of the reply header and the data. A raw write reads the data into a buffer, then writes it. The window is the same as on Linux.
+- `copyfilerange` is a `pread`/`pwrite` loop on the server, so the data stays off the network.
+- Names. An APFS or HFS+ volume finds one file by many spellings: letter case, and the NFC and NFD forms. The inode map keys on the name the volume stores, from `fcntl(F_GETPATH)`, so each file has one inode. A file with more than one hard link keeps the name in the request. The new name of a rename is used as sent, so a case-only rename works.
+- `setattr` on an open handle finds the path with `F_GETPATH`, since there is no `/proc`.
+- `update` installs from `fs-relay-macos-universal.zip`, and replaces `fs-relay-bind` too when it is in the same folder.
 
 ## Packages
 

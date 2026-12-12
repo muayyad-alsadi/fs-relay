@@ -72,7 +72,7 @@ move or change a function. Use `.agents/ap.py` for edits.
   job runs `go test -race ./internal/local ./internal/wire
   ./cmd/fs-relay` through a `just` recipe. Mark Linux-only tests
   (splice, pipe size) with `_linux_test.go`.
-- [ ] **T7 Docs**: `SPEC.md` (Linux numbers on the wire, both ends
+- [x] **T7 Docs**: `SPEC.md` (Linux numbers on the wire, both ends
   convert), `ROADMAP.md`, `README.md`, `docs/howto-macos.md` (start
   the server; the volume rule; Full Disk Access for folders under
   `~/Documents` or `~/Desktop`; the firewall prompt on first listen),
