@@ -128,3 +128,17 @@ The Go code on both is the same for the server.
 - The moves used one ap.py batch: `slurp` + `regex_search` +
   `copy` + `replace`.
 <!-- END T5 -->
+<!-- BEGIN T10 -->
+
+## T10 Closure (waiting)
+
+- 2026-12-12: the push to `jadmadi/fs-relay` failed with "permission
+  denied". Per AGENTS.md the agent stopped and did not try another
+  remote. The user will push `macos-server` and open the PR.
+- Next: read the `macos` CI job (`just test-client`, `just
+  test-server`, `just macos-zip`); fix failures; add the result to the
+  "Mac evidence" table; then certify (`sila goals certify macos-server
+  --evidence=goals/macos-server/evidence.md`).
+- If `key_darwin_test.go` fails because `F_GETPATH` does not give the
+  stored spelling, stop and report to the user (plan T4).
+<!-- END T10 -->
