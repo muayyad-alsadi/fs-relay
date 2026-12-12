@@ -3,7 +3,9 @@
 ## Coming Next
 
 - macOS through FSKit, for Macs where a kernel extension is not wanted. Gate: a stable go-fuse v3, whose FSKit mount reports `ENOSYS` for cache notifications today, and the Mac notify result from check 4 of the macOS smoke list, which has not been run yet. Until then the 1 s attribute and entry timeout bounds how stale a Mac mount can be.
-- `fs-relay` on macOS: the Mac checks of "macOS server run" below. The server builds, ships in the universal zip, and passes its unit tests on a hosted Mac; no mount has used it yet.- Zero-copy on macOS, in two halves under "macOS: Zero-copy on the mount" and "macOS: Zero-copy on the server". The server half fits now: `sendfile(2)` is a user-space call. The mount half waits on macFUSE's new channel API, which is FSKit-only and C-only today. Kernel socket APIs (`sock_receivembuf`, `sock_sendmbuf`) need a kernel extension, so they stay out; see "Tried and dismissed".
+- `fs-relay` on macOS: the Mac checks of "macOS server run" below. The server builds, ships in the universal zip, and passes its unit tests on a hosted Mac; no mount has used it yet.
+- Upgrade `golang.org/x/sys` from v0.49.0 to v0.51.0, then pin `goimports` in `go.mod` with `go get -tool` and drop `go run …@v0.54.0` from the `lint` recipe. `goimports` needs the newer `x/sys`; the change is most likely safe and should come soon. Gate: `just verify` and the macOS CI job.
+- Zero-copy on macOS, in two halves under "macOS: Zero-copy on the mount" and "macOS: Zero-copy on the server". The server half fits now: `sendfile(2)` is a user-space call. The mount half waits on macFUSE's new channel API, which is FSKit-only and C-only today. Kernel socket APIs (`sock_receivembuf`, `sock_sendmbuf`) need a kernel extension, so they stay out; see "Tried and dismissed".
 - an HTTP interface so that we can run [duckdb httpfs core extension](https://duckdb.org/docs/2.0/core_extensions/httpfs/https) `SELECT max(column_a) FROM 'https://domain.tld/file.parquet';`
   - support range queries
   - use bearer token

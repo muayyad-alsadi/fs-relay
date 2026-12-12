@@ -2,6 +2,8 @@ set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
 
 version := `git describe --tags --always --dirty 2>/dev/null || echo devel`
 ldflags := "-s -w -X main.version=" + version
+# pinned in the recipe, not in go.mod, so the binaries keep their dependencies
+goimports := "go run golang.org/x/tools/cmd/goimports@v0.54.0"
 
 # list the recipes
 default:
@@ -20,11 +22,12 @@ test *args="./...":
 race *args="./...":
     go test -race {{ args }}
 
-# format every Go file in place, then fail on new complexity debt (ripwire --quality-delta vs HEAD)
+# fix imports and format every Go file in place, then fail on new complexity debt (ripwire --quality-delta vs HEAD)
 lint:
     #!/usr/bin/env bash
     set -euo pipefail
     command -v ripwire >/dev/null 2>&1 || { echo "lint: ripwire is required: https://github.com/redhat-et/ripwire/releases" >&2; exit 1; }
+    {{ goimports }} -w .
     gofmt -w .
     # ripwire fails (exit 2) only when existing code gets worse; also fail on
     # a new function over the complexity or nesting bar. Generated code and CI YAML are skipped.
@@ -95,6 +98,36 @@ sizes-diff rev:
     echo "function old new ($(wc -l < "$tmp/old.sz") functions at {{ rev }})"
     join -a1 -a2 -e MISSING -o 0,1.2,2.2 "$tmp/old.sz" "$tmp/new.sz" | awk '$2!=$3'
 # END ap: sizes-diff
+# BEGIN ap: roles
+
+# the Ansible roles in .agents/roles, one line each: what it does, and its
+# vars (? marks an optional var)
+roles:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for d in .agents/roles/*/; do
+        ansible-doc -t role -r .agents/roles --json "$(basename "$d")" 2>/dev/null |
+            python3 -c 'import json, sys
+    for name, doc in json.load(sys.stdin).items():
+        m = doc["entry_points"]["main"]
+        opts = ", ".join("`%s`%s" % (k, "" if v.get("required") else "?") for k, v in m.get("options", {}).items())
+        print("- `%s`: %s Vars: %s." % (name, m["short_description"], opts))'
+    done
+
+# write the `just roles` list into docs/agents/ansible.md
+roles-doc:
+    .agents/ap.py < .agents/roles-doc.yml
+
+# the tests of each role in .agents/roles, and of the agent hooks
+test-agents:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for t in .agents/roles/*/tests/test.yml; do
+        out=$(.agents/ap.py < "$t" 2>&1) || { printf '%s\n' "$out"; echo "FAIL $t" >&2; exit 1; }
+        echo "ok   $t"
+    done
+    python3 .agents/hooks/test_ripwire_first.py
+# END ap: roles
 
 # remove built binaries, test binaries, and dist/
 clean:
