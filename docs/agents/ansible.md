@@ -176,6 +176,14 @@ column. `Changed 0` where you expected more: nothing matched.
 - A batch that fails halfway keeps its done tasks. Fix it and rerun, or
   `git checkout -- FILE`.
 
+<!-- BEGIN ap: roles -->
+## Roles
+
+Roles in `.agents/roles` do jobs that a few modules cannot do safely. Use one with `include_role` (see the example in AGENTS.md). `just roles` prints this list; `just roles-doc` writes it here.
+
+- `go_move`: Move one Go function or method to another Go file. Vars: `go_dest`, `go_func`, `go_src`.
+<!-- END ap: roles -->
+
 ## Tool
 
 `.agents/ap.py` (stdin, cwd, config, Python), `.agents/ansible.cfg`,

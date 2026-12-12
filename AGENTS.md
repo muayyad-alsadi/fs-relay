@@ -35,6 +35,7 @@ RFC 2119 and RFC 8174. When you depart from a SHOULD, say so and why in the PR.
   - Optionally pass `--check --diff` to preview.
   - One Bash call can run the batch with `--check --diff`, and then
     without it. The apply then runs before you read the diff.
+  - `just roles` lists the roles in `.agents/roles` and their vars.
   - Common modules: `replace`, `lineinfile`, `blockinfile` (with
     `insertafter`), `copy` (with `content` in Jinja2, including
     `from_json` and `to_nice_json`), `community.general.xml` (with
@@ -96,12 +97,18 @@ RFC 2119 and RFC 8174. When you depart from a SHOULD, say so and why in the PR.
     regexp: '^\treturn err\n'
     replace: |2
       	return fmt.Errorf("open: %w", err)
+# move Go functions by name with the go_move role (`just roles`)
+- include_role: {name: go_move}
+  vars: {go_src: internal/local/file.go, go_dest: internal/local/file_linux.go}
+  loop: [copyLoop, spliceAll]
+  loop_control: {loop_var: go_func}
 # check the result; skip in --check, where files are not changed yet
 - assert:
     that:
       - "'PORT=8080' in lookup('file', '.env')"
       - "'## License' in lookup('file', 'README.md')"
       - "'open: %w' in lookup('file', 'cmd/fs-relay/main.go')"
+      - "'func copyLoop' in lookup('file', 'internal/local/file_linux.go')"
     fail_msg: an edit did not land
   when: not ansible_check_mode
 YML

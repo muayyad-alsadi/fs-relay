@@ -98,6 +98,35 @@ sizes-diff rev:
     echo "function old new ($(wc -l < "$tmp/old.sz") functions at {{ rev }})"
     join -a1 -a2 -e MISSING -o 0,1.2,2.2 "$tmp/old.sz" "$tmp/new.sz" | awk '$2!=$3'
 # END ap: sizes-diff
+# BEGIN ap: roles
+
+# the Ansible roles in .agents/roles, one line each: what it does, and its
+# vars (? marks an optional var)
+roles:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for d in .agents/roles/*/; do
+        ansible-doc -t role -r .agents/roles --json "$(basename "$d")" 2>/dev/null |
+            python3 -c 'import json, sys
+    for name, doc in json.load(sys.stdin).items():
+        m = doc["entry_points"]["main"]
+        opts = ", ".join("`%s`%s" % (k, "" if v.get("required") else "?") for k, v in m.get("options", {}).items())
+        print("- `%s`: %s Vars: %s." % (name, m["short_description"], opts))'
+    done
+
+# write the `just roles` list into docs/agents/ansible.md
+roles-doc:
+    .agents/ap.py < .agents/roles-doc.yml
+
+# the tests of each role in .agents/roles
+test-agents:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for t in .agents/roles/*/tests/test.yml; do
+        out=$(.agents/ap.py < "$t" 2>&1) || { printf '%s\n' "$out"; echo "FAIL $t" >&2; exit 1; }
+        echo "ok   $t"
+    done
+# END ap: roles
 
 # remove built binaries, test binaries, and dist/
 clean:

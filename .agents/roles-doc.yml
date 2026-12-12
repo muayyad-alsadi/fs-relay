@@ -1,0 +1,18 @@
+# write the `just roles` list into docs/agents/ansible.md: just roles-doc
+- command: just roles
+  register: role_list
+  changed_when: false
+  check_mode: false
+- blockinfile:
+    path: docs/agents/ansible.md
+    marker: '<!-- {mark} ap: roles -->'
+    insertbefore: '^## Tool$'
+    append_newline: true
+    block: "## Roles\n\nRoles in `.agents/roles` do jobs that a few modules
+      cannot do safely. Use one with `include_role` (see the example in
+      AGENTS.md). `just roles` prints this list; `just roles-doc` writes it
+      here.\n\n{{ role_list.stdout }}"
+- assert:
+    that: "lookup('file', 'docs/agents/ansible.md') is search('<!-- END ap: roles -->\\n\\n## Tool')"
+    fail_msg: the role list is not right before "## Tool"
+  when: not ansible_check_mode
