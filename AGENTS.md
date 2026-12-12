@@ -54,24 +54,28 @@ RFC 2119 and RFC 8174. When you depart from a SHOULD, say so and why in the PR.
   - At the end, SHOULD have an `assert` task with a list of `that`
     and a `fail_msg`. Assert the joint between old and new text, not
     only the new text: `is search('new last line\n  next old line')`.
-  - Literal text (code, or text with `\`, `{{`, `{%`, `{#`, `$`, a tab,
-    or a quote) MUST NOT go inline in the batch. Write it to files and
-    let a role copy the bytes (see the example):
-    - `cat > "$d/1.new" <<'AP_TEXT_END'`: a quoted tag, so the shell
-      changes nothing. The tag MUST NOT be a line of the text: not
-      `EOF` or `YML`, and `AP_TEXT_END2` when the text shows this rule.
-    - Cut the old text from the file, do not type it again:
+  - Literal text MUST NOT go inline in a batch. Literal text is code,
+    or any text with `\`, `{{`, `{%`, `{#`, `$`, a backtick, a tab, or
+    a quote. Inline, it passes through YAML, Jinja2, and a regexp, and
+    each of them can change it. Do this instead (see the example):
+    - MUST write the new text to a file with a quoted heredoc:
+      `cat > "$d/1.new" <<'AP_TEXT_END'`. The tag MUST NOT be a line
+      of the text: never `EOF` or `YML`. Use `AP_TEXT_END2` when the
+      text shows this rule.
+    - MUST cut the old text from the file, and MUST NOT type it again:
       `sed -n '12,20p' FILE > "$d/1.old"`.
-    - No final newline, or CRLF: `printf '%s' 'text' > "$d/1.new"`.
-      A delete: `: > "$d/1.new"`.
-    - Pass the folder with `ap.py -e "d=$d"`, and keep `<<'YML'`
-      quoted. Remove the folder after the batch: `rm -rf "$d"`.
-    - Change text: the `text_replace` role. A new file:
-      `copy: {src: '{{ d }}/f', dest: PATH}`.
-    - Your tool call turns `\uXXXX` into its character. To write it,
-      use `printf '\134u00e9'`.
-  - Inline values stay for short text without those characters: a
-    regexp pattern, a key, a version number.
+    - MUST use `printf` for text without a final newline, or with CRLF:
+      `printf '%s' 'text' > "$d/1.new"`. A delete: `: > "$d/1.new"`.
+    - MUST pass the folder with `ap.py -e "d=$d"`, MUST keep the batch
+      tag quoted (`<<'YML'`), and MUST remove the folder after the
+      batch: `rm -rf "$d"`.
+    - MUST change text with the `text_replace` role, and MUST make a
+      new file with `copy: {src: '{{ d }}/f', dest: PATH}`. MUST NOT
+      put literal text in `replace:`, `content:`, `block:`, or `line:`.
+    - Your tool call turns `\uXXXX` into its character. MUST write that
+      text with `printf '\134u00e9'`.
+  - Inline values are allowed only for short text without those
+    characters: a regexp pattern, a key, a version number.
   - Details: [ansible.md](docs/agents/ansible.md).
 
 ```bash
