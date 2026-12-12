@@ -63,6 +63,19 @@ verify:
 # benchmarks, no tests; e.g. just bench RouteSpread ./cmd/fs-relay-bind 10
 bench pattern="." pkgs="./cmd/fs-relay-bind ./internal/wire ./internal/local" count="10":
     go test -run '^$' -bench {{ quote(pattern) }} -benchmem -count {{ count }} {{ pkgs }}
+# BEGIN ap: sizes
+
+# compiled size of functions in the server binary, and the compiler's
+# inline choices for them; e.g. just sizes 'rawRead|openFlags'
+sizes pattern:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    bin=$(mktemp)
+    trap 'rm -f "$bin"' EXIT
+    go build -trimpath -o "$bin" ./cmd/fs-relay
+    go tool nm -size -sort address "$bin" | grep -E {{ quote(pattern) }} | awk '{print $2, $3, $4}' | sort -k3
+    go build -gcflags=-m -o /dev/null ./cmd/fs-relay ./internal/local 2>&1 | grep -E {{ quote(pattern) }} | grep -E 'can inline|inlining call' | sort -u
+# END ap: sizes
 
 # remove built binaries, test binaries, and dist/
 clean:
