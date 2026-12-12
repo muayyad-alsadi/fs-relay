@@ -121,7 +121,7 @@ YML
 
 A role does a job that a few inline tasks cannot do safely. Use one with `include_role` and its vars (see the example in AGENTS.md). `just roles` prints this list; `just roles-doc` writes it here.
 
-Propose a new role when a job repeats, or when it needs care, as `go_move` does for a Go function. Put it in `.agents/roles/NAME/`: `meta/argument_specs.yml` (a `short_description` and the vars, so `just roles` lists it), `tasks/main.yml`, a helper in `files/`, and `tests/test.yml` (run by `just test-agents`). Ask the user before you add it, then run `just roles-doc`.
+Propose a new role when a job repeats, or when it needs care, as `go_move` does for a Go function. Put it in `.agents/roles/NAME/`: `meta/argument_specs.yml` (a `short_description` and the vars, so `just roles` lists it), `tasks/main.yml`, a helper in `files/`, and `tests/test.yml` (run by `just test-agents`). Ask the user before you add it. When the user agrees, add it, run `just test-agents`, and then run `just roles-doc`.
 
 - `go_move`: Move one Go function or method to another Go file. Vars: `go_dest`, `go_func`, `go_src`.
 - `text_replace`: Replace text with text from files, byte for byte; no escapes, no regexp. Vars: `edits`.

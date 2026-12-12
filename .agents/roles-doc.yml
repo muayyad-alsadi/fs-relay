@@ -16,8 +16,9 @@
       `.agents/roles/NAME/`: `meta/argument_specs.yml` (a
       `short_description` and the vars, so `just roles` lists it),
       `tasks/main.yml`, a helper in `files/`, and `tests/test.yml` (run
-      by `just test-agents`). Ask the user before you add it, then run
-      `just roles-doc`.\n\n{{ role_list.stdout }}"
+      by `just test-agents`). Ask the user before you add it. When the user
+      agrees, add it, run `just test-agents`, and then run `just
+      roles-doc`.\n\n{{ role_list.stdout }}"
 - assert:
     that: "lookup('file', 'docs/agents/ansible.md') is search('<!-- END ap: roles -->\\n\\n## Recipes')"
     fail_msg: the role list is not right before "## Recipes"
