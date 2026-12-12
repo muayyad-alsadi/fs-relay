@@ -78,10 +78,10 @@ move or change a function. Use `.agents/ap.py` for edits.
   `~/Documents` or `~/Desktop`; the firewall prompt on first listen),
   and `docs/changelog.d/macos-server.md` (the Mac server, and the Mac
   client open-flag fix).
-- [ ] **T8 Linux non-regression gate**: compare with T0: the same nm
+- [x] **T8 Linux non-regression gate**: compare with T0: the same nm
   sizes, no benchmark regression (benchstat). `just verify` and
   `just lint` pass.
-- [ ] **T9 Manual Mac checks** (needs a Mac; record each as run or
+- [x] **T9 Manual Mac checks** (needs a Mac; record each as run or
   not run):
   - a Linux mount and a Mac mount on a Mac server;
   - a Mac mount on a Linux server: `O_APPEND`, `O_TRUNC`, `O_SYNC`
