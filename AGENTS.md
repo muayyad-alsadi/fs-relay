@@ -54,21 +54,36 @@ RFC 2119 and RFC 8174. When you depart from a SHOULD, say so and why in the PR.
   - At the end, SHOULD have an `assert` task with a list of `that`
     and a `fail_msg`. Assert the joint between old and new text, not
     only the new text: `is search('new last line\n  next old line')`.
-  - YAML and Jinja2 traps. Each one fails the batch, or edits again
-    on each run:
-    - Text with `{{` or `{%`, such as `{{ quote(x) }}` in the
-      justfile: write `content: !unsafe |`. In a regexp, wrap it:
-      `regexp: '{% raw %}a{{2}}{% endraw %}'`.
-    - A block whose first line starts with a tab or a space, such as
-      Go code: write `|2` (see the example).
-    - Put a regexp in single quotes. `''` is one quote:
-      `regexp: 'it''s\s+\bpool\b'`. `\bpool\b` does not match
-      `pooling` or `repool`, so new text that holds it does not match
-      again. You do not need a lookahead.
+  - Literal text (code, or text with `\`, `{{`, `{%`, `{#`, `$`, a tab,
+    or a quote) MUST NOT go inline in the batch. Write it to files and
+    let a role copy the bytes (see the example):
+    - `cat > "$d/1.new" <<'AP_TEXT_END'`: a quoted tag, so the shell
+      changes nothing. The tag MUST NOT be a line of the text: not
+      `EOF` or `YML`, and `AP_TEXT_END2` when the text shows this rule.
+    - Cut the old text from the file, do not type it again:
+      `sed -n '12,20p' FILE > "$d/1.old"`.
+    - No final newline, or CRLF: `printf '%s' 'text' > "$d/1.new"`.
+      A delete: `: > "$d/1.new"`.
+    - Pass the folder with `ap.py -e "d=$d"`, and keep `<<'YML'`
+      quoted. Remove the folder after the batch: `rm -rf "$d"`.
+    - Change text: the `text_replace` role. A new file:
+      `copy: {src: '{{ d }}/f', dest: PATH}`.
+    - Your tool call turns `\uXXXX` into its character. To write it,
+      use `printf '\134u00e9'`.
+  - Inline values stay for short text without those characters: a
+    regexp pattern, a key, a version number.
   - Details: [ansible.md](docs/agents/ansible.md).
 
 ```bash
-.agents/ap.py <<'YML'
+# literal text goes in files; the quoted tag keeps every byte
+d=$(mktemp -d)
+cat > "$d/1.old" <<'AP_TEXT_END'
+	return err
+AP_TEXT_END
+cat > "$d/1.new" <<'AP_TEXT_END'
+	return fmt.Errorf("open: %w", err)
+AP_TEXT_END
+.agents/ap.py -e "d=$d" <<'YML'
 # set a key: replace the line, or add it
 - lineinfile: {path: .env, regexp: '^PORT=', line: 'PORT=8080'}
 # one line for each item; make the file if it is missing
@@ -91,12 +106,11 @@ RFC 2119 and RFC 8174. When you depart from a SHOULD, say so and why in the PR.
       # Notes
 
       Port: 8080.
-# Go code starts with a tab: |2 sets the indent, 2 past the key
-- replace:
-    path: cmd/fs-relay/main.go
-    regexp: '^\treturn err\n'
-    replace: |2
-      	return fmt.Errorf("open: %w", err)
+# replace literal text, byte for byte: no escapes, no regexp
+- include_role: {name: text_replace}
+  vars:
+    edits:
+      - {path: cmd/fs-relay/main.go, old: '{{ d }}/1.old', new: '{{ d }}/1.new'}
 # move Go functions by name with the go_move role (`just roles`)
 - include_role: {name: go_move}
   vars: {go_src: internal/local/file.go, go_dest: internal/local/file_linux.go}
@@ -112,6 +126,7 @@ RFC 2119 and RFC 8174. When you depart from a SHOULD, say so and why in the PR.
     fail_msg: an edit did not land
   when: not ansible_check_mode
 YML
+rm -rf "$d"
 ```
 
 - Sila searches shared memory: lessons, fixes, and decisions from past

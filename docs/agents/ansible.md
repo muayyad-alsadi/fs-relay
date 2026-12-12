@@ -27,6 +27,9 @@ idempotent: a second run reports `Changed 0`.
   why.
 - New file: `copy` with `content`. Add `force: false` to write it only when it is missing.
 - Make several files in one batch, then one `assert` that checks them.
+- Literal text goes in files made with a quoted heredoc, then the
+  `text_replace` role copies the bytes; see AGENTS.md. It is never a
+  YAML, Jinja2, or regexp value, so it needs no escapes.
 - Text with `{{` or `{%` (Jinja, Go templates, Helm, a justfile
   `{{ quote(x) }}`): write `content: !unsafe |`, or Ansible fills it
   in and fails. In a regexp: `'{% raw %}a{{2}}{% endraw %}'`.
@@ -182,6 +185,7 @@ column. `Changed 0` where you expected more: nothing matched.
 Roles in `.agents/roles` do jobs that a few modules cannot do safely. Use one with `include_role` (see the example in AGENTS.md). `just roles` prints this list; `just roles-doc` writes it here.
 
 - `go_move`: Move one Go function or method to another Go file. Vars: `go_dest`, `go_func`, `go_src`.
+- `text_replace`: Replace text with text from files, byte for byte; no escapes, no regexp. Vars: `edits`.
 <!-- END ap: roles -->
 
 ## Tool

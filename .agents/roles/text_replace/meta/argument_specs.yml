@@ -1,0 +1,20 @@
+argument_specs:
+  main:
+    short_description: Replace text with text from files, byte for byte; no escapes, no regexp.
+    description:
+      - For each edit, a small script reads path, the old text file, and
+        the new text file as bytes, and replaces the old bytes with the new
+        bytes. The text is never a YAML, Jinja2, or regexp value.
+      - Skips an edit when the new text is already in path, so a second
+        run changes nothing. Fails when the old text is in path more than
+        once, or (with the new text absent) not at all.
+    options:
+      edits:
+        type: list
+        elements: dict
+        required: true
+        description: One item for each edit, in order.
+        options:
+          path: {type: str, required: true, description: The file to change.}
+          old: {type: str, required: true, description: A file that holds the exact old text.}
+          new: {type: str, required: true, description: A file that holds the exact new text.}
