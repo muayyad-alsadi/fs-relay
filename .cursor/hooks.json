@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "hooks": {
+    "beforeShellExecution": [
+      {
+        "command": "python3 .agents/hooks/ripwire-first.py --format=cursor"
+      }
+    ]
+  }
+}

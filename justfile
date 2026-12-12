@@ -118,7 +118,7 @@ roles:
 roles-doc:
     .agents/ap.py < .agents/roles-doc.yml
 
-# the tests of each role in .agents/roles
+# the tests of each role in .agents/roles, and of the agent hooks
 test-agents:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -126,6 +126,7 @@ test-agents:
         out=$(.agents/ap.py < "$t" 2>&1) || { printf '%s\n' "$out"; echo "FAIL $t" >&2; exit 1; }
         echo "ok   $t"
     done
+    python3 .agents/hooks/test_ripwire_first.py
 # END ap: roles
 
 # remove built binaries, test binaries, and dist/

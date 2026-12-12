@@ -23,6 +23,11 @@ RFC 2119 and RFC 8174. When you depart from a SHOULD, say so and why in the PR.
     `--signatures-only` or `--token-budget=2000` to keep it short.
   - `ripwire . --callers=SYM` and `--callees=SYM`: one hop up or down.
   - `ripwire . --impact=SYM`: the blast radius, before you change SYM.
+  - A hook enforces this in Claude Code, Codex, Cursor, Gemini CLI, and
+    OpenCode: a search before any ripwire call in the session is
+    blocked, with the reason. A search that reads a pipe
+    (`cmd | grep x`) passes. All configs call one script,
+    `.agents/hooks/ripwire-first.py`; change the rule only there.
 - Agents SHOULD act (edit files, download, unarchive, call APIs) by
   running `.agents/ap.py <<'YML'` with Ansible tasks on stdin. When you
   act in another way, say why in your report. This covers new files
