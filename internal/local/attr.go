@@ -3,7 +3,6 @@ package local
 import (
 	"context"
 	"os"
-	"strconv"
 	"time"
 
 	"fs-relay/internal/wire"
@@ -127,10 +126,11 @@ func statfs(ctx context.Context, t *Tree, p wire.Params) (wire.Result, error) {
 		if err := unix.Statfs(abs, &st); err != nil {
 			return wire.Result{}, wrap("statfs", err)
 		}
+		nameLen, frsize := fsNames(&st)
 		s := &wire.FSStat{
 			Blocks: st.Blocks, Bfree: st.Bfree, Bavail: st.Bavail,
 			Files: st.Files, Ffree: st.Ffree,
-			Bsize: uint32(st.Bsize), NameLen: uint32(st.Namelen), Frsize: uint32(st.Frsize),
+			Bsize: uint32(st.Bsize), NameLen: nameLen, Frsize: frsize,
 		}
 		return wire.Result{Stat: s}, nil
 	})
@@ -202,7 +202,7 @@ func timespec(ns int64) unix.Timespec {
 }
 
 func omitTime() unix.Timespec {
-	return unix.Timespec{Nsec: unix.UTIME_OMIT}
+	return unix.Timespec{Nsec: utimeOmit}
 }
 
 func setattrFH(t *Tree, p wire.Params) (wire.Result, error) {
@@ -241,7 +241,11 @@ func applyFH(fd int, p wire.Params) error {
 			return err
 		}
 	}
-	return applyTimes("/proc/self/fd/"+strconv.Itoa(fd), p, 0)
+	path, err := fdPath(fd)
+	if err != nil {
+		return err
+	}
+	return applyTimes(path, p, 0)
 }
 
 func timePair(p wire.Params) (at, mt unix.Timespec, ok bool) {
@@ -250,12 +254,12 @@ func timePair(p wire.Params) (at, mt unix.Timespec, ok bool) {
 	}
 	at, mt = omitTime(), omitTime()
 	if p.Valid&wire.SetAtimeNow != 0 {
-		at = unix.Timespec{Nsec: unix.UTIME_NOW}
+		at = unix.Timespec{Nsec: utimeNow}
 	} else if p.Valid&wire.SetAtime != 0 {
 		at = timespec(p.Atime)
 	}
 	if p.Valid&wire.SetMtimeNow != 0 {
-		mt = unix.Timespec{Nsec: unix.UTIME_NOW}
+		mt = unix.Timespec{Nsec: utimeNow}
 	} else if p.Valid&wire.SetMtime != 0 {
 		mt = timespec(p.Mtime)
 	}

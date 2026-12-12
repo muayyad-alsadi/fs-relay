@@ -31,3 +31,21 @@ The Go code on both is the same for the server.
   instruction count without NOPs is the same (146 against 148 lines
   of `objdump`, one register move swapped). It is on the error path,
   after `errors.As`. Not on the read, write, lookup, or readdir path.
+<!-- BEGIN T2 -->
+
+## T2 `internal/local` on Darwin
+
+- Platform files: `attr_{linux,darwin}.go` (`fsNames`, `utimeNow`,
+  `utimeOmit`, `fdPath`), `dir_{linux,darwin}.go` (`renameAt`,
+  `unixStat`), `file_{linux,darwin}.go` (`copyLoop`; splice on Linux;
+  `Tree.ReadAt`, `Tree.WriteAt` on Darwin). `pipe.go` is now
+  `pipe_linux.go`.
+- Darwin `fdPath` uses `fcntl(F_GETPATH)` through `unix.FcntlInt` with
+  a heap buffer: `x/sys` has no wrapper. `TestDarwinFdPath` checks it
+  on `macos-15`.
+- Darwin `copyLoop`: `pread`/`pwrite`, 1 MiB buffer.
+- Splice tests moved to `splice_linux_test.go`. Rename tests use the
+  wire constants.
+- `GOOS=darwin go vet ./internal/local` passes for arm64 and amd64.
+  Linux sizes: the same as after T1.
+<!-- END T2 -->

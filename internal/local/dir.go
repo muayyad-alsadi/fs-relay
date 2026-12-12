@@ -96,19 +96,6 @@ func listDir(t *Tree, p wire.Params) (wire.Result, error) {
 	return wire.Result{Entries: out}, nil
 }
 
-func unixStat(st *syscall.Stat_t) unix.Stat_t {
-	return unix.Stat_t{
-		Mode:  st.Mode,
-		Size:  st.Size,
-		Nlink: st.Nlink,
-		Uid:   st.Uid,
-		Gid:   st.Gid,
-		Atim:  unix.Timespec{Sec: st.Atim.Sec, Nsec: st.Atim.Nsec},
-		Mtim:  unix.Timespec{Sec: st.Mtim.Sec, Nsec: st.Mtim.Nsec},
-		Ctim:  unix.Timespec{Sec: st.Ctim.Sec, Nsec: st.Ctim.Nsec},
-	}
-}
-
 func childRel(parent, name string) string {
 	if parent == "" {
 		return name
@@ -160,8 +147,8 @@ func rename(ctx context.Context, t *Tree, p wire.Params) (wire.Result, error) {
 		if newRel == oldRel || strings.HasPrefix(newRel, oldRel+"/") {
 			return wire.Result{}, wrap("rename", syscall.EINVAL)
 		}
-		if err := unix.Renameat2(unix.AT_FDCWD, oldAbs, unix.AT_FDCWD, newAbs, uint(p.Flags)); err != nil {
-			return wire.Result{}, wrap("rename", err)
+		if err := renameAt(oldAbs, newAbs, p.Flags); err != nil {
+			return wire.Result{}, err
 		}
 		t.shift(p.Namespace, oldRel, newRel)
 		return wire.Result{}, nil
