@@ -25,7 +25,10 @@ RFC 2119 and RFC 8174. When you depart from a SHOULD, say so and why in the PR.
   - `ripwire . --impact=SYM`: the blast radius, before you change SYM.
 - Agents SHOULD act (edit files, download, unarchive, call APIs) by
   running `.agents/ap.py <<'YML'` with Ansible tasks on stdin. When you
-  act in another way, say why in your report.
+  act in another way, say why in your report. This covers new files
+  (`copy` with `content`), deletes (`file: state: absent`), and every
+  edit you would make with `Write`, `Edit`, `sed`, `rm`, or a Python
+  heredoc.
   - It is idempotent: a second run reports `Changed 0`.
   - One batch can loop, find, edit, and report.
   - Put many tasks in one batch: one round trip.
@@ -36,10 +39,31 @@ RFC 2119 and RFC 8174. When you depart from a SHOULD, say so and why in the PR.
     `insertafter`), `copy` (with `content` in Jinja2, including
     `from_json` and `to_nice_json`), `community.general.xml` (with
     `xpath`), `community.general.ini_file`, `debug`, and `slurp`.
+  - SHOULD write every multi-line value as `|2`. Indent its text 2
+    columns past its key; the file gets it at the key's column. Do
+    not add `-` or `+`, and do not use `>`, unless the file must not
+    end in a newline.
+  - With `replace`, SHOULD match whole lines: end the regexp with
+    `\n`, so the `|2` block (which ends in one `\n`) puts the line
+    end back. To change text inside one line, use a quoted one-line
+    string, not a block.
   - Task keywords: `when`, `register`, `loop`, `check_mode`,
     `changed_when`, `failed_when`.
-  - Module options: `validate: 'python3 -m json.tool %s'` on the edit
-    modules; `that` and `fail_msg` on `assert`.
+  - SHOULD validate edits (when possible) with the likes of `validate: 'python3 -m json.tool %s'`, `validate: 'jq -e . %s >/dev/null'`, `validate: 'xmllint --noout %s'`, ...
+  - At the end, SHOULD have an `assert` task with a list of `that`
+    and a `fail_msg`. Assert the joint between old and new text, not
+    only the new text: `is search('new last line\n  next old line')`.
+  - YAML and Jinja2 traps. Each one fails the batch, or edits again
+    on each run:
+    - Text with `{{` or `{%`, such as `{{ quote(x) }}` in the
+      justfile: write `content: !unsafe |`. In a regexp, wrap it:
+      `regexp: '{% raw %}a{{2}}{% endraw %}'`.
+    - A block whose first line starts with a tab or a space, such as
+      Go code: write `|2` (see the example).
+    - Put a regexp in single quotes. `''` is one quote:
+      `regexp: 'it''s\s+\bpool\b'`. `\bpool\b` does not match
+      `pooling` or `repool`, so new text that holds it does not match
+      again. You do not need a lookahead.
   - Details: [ansible.md](docs/agents/ansible.md).
 
 ```bash
@@ -54,10 +78,32 @@ RFC 2119 and RFC 8174. When you depart from a SHOULD, say so and why in the PR.
     path: README.md
     marker: '<!-- {mark} ap: license -->'
     insertafter: EOF
-    block: |
+    block: |2
       ## License
 
       MIT
+# write a new file; force: false keeps a file that exists
+- copy:
+    dest: docs/notes.md
+    force: false
+    content: |2
+      # Notes
+
+      Port: 8080.
+# Go code starts with a tab: |2 sets the indent, 2 past the key
+- replace:
+    path: cmd/fs-relay/main.go
+    regexp: '^\treturn err\n'
+    replace: |2
+      	return fmt.Errorf("open: %w", err)
+# check the result; skip in --check, where files are not changed yet
+- assert:
+    that:
+      - "'PORT=8080' in lookup('file', '.env')"
+      - "'## License' in lookup('file', 'README.md')"
+      - "'open: %w' in lookup('file', 'cmd/fs-relay/main.go')"
+    fail_msg: an edit did not land
+  when: not ansible_check_mode
 YML
 ```
 

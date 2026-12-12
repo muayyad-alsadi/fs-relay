@@ -2,6 +2,8 @@ set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
 
 version := `git describe --tags --always --dirty 2>/dev/null || echo devel`
 ldflags := "-s -w -X main.version=" + version
+# pinned in the recipe, not in go.mod, so the binaries keep their dependencies
+goimports := "go run golang.org/x/tools/cmd/goimports@v0.54.0"
 
 # list the recipes
 default:
@@ -20,11 +22,12 @@ test *args="./...":
 race *args="./...":
     go test -race {{ args }}
 
-# format every Go file in place, then fail on new complexity debt (ripwire --quality-delta vs HEAD)
+# fix imports and format every Go file in place, then fail on new complexity debt (ripwire --quality-delta vs HEAD)
 lint:
     #!/usr/bin/env bash
     set -euo pipefail
     command -v ripwire >/dev/null 2>&1 || { echo "lint: ripwire is required: https://github.com/redhat-et/ripwire/releases" >&2; exit 1; }
+    {{ goimports }} -w .
     gofmt -w .
     # ripwire fails (exit 2) only when existing code gets worse; also fail on
     # a new function over the complexity or nesting bar. Generated code and CI YAML are skipped.

@@ -18,6 +18,34 @@ idempotent: a second run reports `Changed 0`.
 - Help: `ansible-doc -s MODULE`; examples:
   `ansible-doc MODULE | sed -n '/^EXAMPLES/,$p'`.
 
+<!-- BEGIN ap: habits -->
+## Habits
+
+- Every file change goes through `ap.py`, also a new file and a delete:
+  `copy: {dest: p, content: |}`, `file: {path: p, state: absent}`. Not
+  `Write`, `Edit`, `sed`, `rm`, or `python3 -` unless your report says
+  why.
+- New file: `copy` with `content`. Add `force: false` to write it only when it is missing.
+- Make several files in one batch, then one `assert` that checks them.
+- Text with `{{` or `{%` (Jinja, Go templates, Helm, a justfile
+  `{{ quote(x) }}`): write `content: !unsafe |`, or Ansible fills it
+  in and fails. In a regexp: `'{% raw %}a{{2}}{% endraw %}'`.
+- A batch whose text holds a line `YML`: use another tag, `<<'TASKS'`.
+- Do not pipe a preview into `grep` or `tail` before `&&`: the pipe
+  hides the exit status. Run `set -o pipefail` first.
+- Quote a whole `that:` item when it holds `: `, as in
+  `- "'a: b' in lookup('file', p)"`.
+- A block whose first line starts with a tab or a space (Go code): `|2`.
+  A plain `|` fails with "Tabs are usually invalid". Others: `|` clip,
+  `|-` strip, `|+` keep, `>` fold.
+- To add a line once, use `lineinfile`. A `replace` whose new text holds its own match adds it again.
+- `lineinfile` `line` is one line. With `\n` in it, it never matches and is added on each run.
+- An `assert` must pass on a second run too:
+  `that: r.changed or 'x' in lookup('file', p)`; `r.changed` alone fails.
+- One-off edits in docs: `replace` or `lineinfile`. `blockinfile` leaves
+  its markers; use it for a block that you manage again later.
+<!-- END ap: habits -->
+
 ## Small example
 
 ```bash
@@ -123,12 +151,13 @@ column. `Changed 0` where you expected more: nothing matched.
 ## Traps
 
 - `replace` output that matches its regexp changes again on each run:
-  anchor it (`^…$`, `\b`) or use `(?!…)`.
+  anchor it with `\b`: `'\bpool\b'` does not match `pooling` or `repool`.
 - `contains` without `read_whole_file: true` matches only at line start.
 - A marker without `{mark}` breaks the file. The default `#` marker is
   wrong in Markdown and Go.
 - `lineinfile` with a `regexp` and no match appends the line.
-- `\1` before a digit: write `\g<1>8080`.
+- `\1` before a digit: write `\g<1>8080`. One backslash in
+  `replace:` text is `\\`, as in `'\\bpool'`; `\s` alone fails.
 - `(?m)` goes only in `after` of `replace`, not in `before`.
 - `find` `excludes` matches names, not folders.
 - In `--check`: `command`, `shell`, and `uri` are skipped (add
@@ -138,7 +167,8 @@ column. `Changed 0` where you expected more: nothing matched.
 - No module makes its target folder: `file: {state: directory}` first.
 - `git` with `depth: 1` and a tag fails on rerun: add `update: false`.
 - YAML: quote `{{ … }}` values and values with `: `; regexps in single
-  quotes; `register: on|yes|no` is a boolean; `!unsafe` writes
+  quotes, `''` is one quote (`'it''s\s+\bpool\b'`);
+  `register: on|yes|no` is a boolean; `!unsafe` writes
   `{{ … }}` text as it is.
 - `failed_when` gives an unclear message: `register`, then `assert` with
   `fail_msg`.
