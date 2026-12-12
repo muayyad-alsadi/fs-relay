@@ -46,7 +46,7 @@ func TestRawRoundTrip(t *testing.T) {
 	}
 	_, err = raw.Write(ctx, 99, 0, []byte("nope"))
 	var werr *wire.Error
-	if !errors.As(err, &werr) || werr.Code != uint32(syscall.EBADF) {
+	if !errors.As(err, &werr) || werr.Code != wire.ErrnoToWire(syscall.EBADF) {
 		t.Fatalf("errno %v", err)
 	}
 	n, err = raw.Write(ctx, file.Fh, int64(len(body)), []byte("!"))

@@ -96,3 +96,17 @@ The Go code on both is the same for the server.
   to 662, `writeCall` 750 to 751. None is on the read, write, lookup,
   readdir, or raw path.
 <!-- END T4 -->
+<!-- BEGIN T6 -->
+
+## T6 Build and CI
+
+- `darwin_bins` lists `fs-relay`, so the universal zip holds the
+  server.
+- `just check-darwin` vets every package (`./...`) for both arches.
+- `just test-server`: race tests of `cmd/fs-relay`, `internal/local`,
+  `internal/wire`. The `macos` CI job runs it after `test-client`.
+- Server tests compare errno with `wire.ErrnoToWire`, so they pass on
+  macOS, where `EAGAIN` is 35.
+- Linux-only tests: `splice_linux_test.go`, `raw_linux_test.go`.
+- `just verify` exit 0; `just lint` no gating rows.
+<!-- END T6 -->

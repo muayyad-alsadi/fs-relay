@@ -109,6 +109,7 @@ fs-relay-bind ./cmd/fs-relay-bind
 
 # name and package, one pair per line. Each becomes one file in the macOS zip.
 darwin_bins := "
+fs-relay ./cmd/fs-relay
 fs-relay-bind ./cmd/fs-relay-bind
 "
 
@@ -123,14 +124,18 @@ darwin-slices:
     just _darwin-slice arm64
     just _darwin-slice amd64
 
-# go vet of the Darwin client packages, both architectures
+# go vet of every package for Darwin, both architectures
 check-darwin:
-    GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go vet ./cmd/fs-relay-bind ./internal/client ./internal/wire
-    GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go vet ./cmd/fs-relay-bind ./internal/client ./internal/wire
+    GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go vet ./...
+    GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go vet ./...
 
 # client tests under the race detector; runs on macOS
 test-client:
     go test -race ./cmd/fs-relay-bind ./internal/client ./internal/wire
+
+# server tests under the race detector; runs on macOS
+test-server:
+    go test -race ./cmd/fs-relay ./internal/local ./internal/wire
 
 # one universal (arm64 + amd64) binary per darwin_bins entry, zipped; needs macOS
 macos-zip:

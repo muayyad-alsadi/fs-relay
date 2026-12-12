@@ -67,7 +67,7 @@ move or change a function. Use `.agents/ap.py` for edits.
 - [ ] **T5 Self-update on a Mac** (last; MAY move to a later release):
   `fs-relay update` reads the universal zip, per the decision.
   `update_linux.go` keeps the tar.gz.
-- [ ] **T6 Build and CI**: add `fs-relay` to `darwin_bins`; extend
+- [x] **T6 Build and CI**: add `fs-relay` to `darwin_bins`; extend
   `check-darwin` to `./cmd/fs-relay ./internal/local`; a `macos-15`
   job runs `go test -race ./internal/local ./internal/wire
   ./cmd/fs-relay` through a `just` recipe. Mark Linux-only tests

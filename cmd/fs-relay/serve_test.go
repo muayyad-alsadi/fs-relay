@@ -40,7 +40,7 @@ func TestOnePost(t *testing.T) {
 	}
 	_, err := c.Call(context.Background(), wire.Lookup, wire.Params{Inode: 1, Name: "missing"})
 	var werr *wire.Error
-	if !errors.As(err, &werr) || werr.Code != uint32(syscall.ENOENT) {
+	if !errors.As(err, &werr) || werr.Code != wire.ErrnoToWire(syscall.ENOENT) {
 		t.Fatalf("%v", err)
 	}
 	if counter.n != 2 {
