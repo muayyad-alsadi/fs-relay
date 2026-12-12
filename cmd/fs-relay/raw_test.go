@@ -12,10 +12,7 @@ import (
 	"time"
 
 	"fs-relay/internal/client"
-	"fs-relay/internal/local"
 	"fs-relay/internal/wire"
-
-	"golang.org/x/sys/unix"
 )
 
 func TestRawRoundTrip(t *testing.T) {
@@ -58,9 +55,10 @@ func TestRawRoundTrip(t *testing.T) {
 	}
 }
 
-func TestRawLargeWrite(t *testing.T) {
+// rawFile starts a server, dials /raw, and creates the file "a".
+func rawFile(t testing.TB) (*client.Raw, wire.Result) {
+	t.Helper()
 	tree := newTestTree(t)
-	t.Cleanup(func() { _ = tree.Close() })
 	hnd, _ := handler(tree, newHub(testToken))
 	srv := httptest.NewServer(hnd)
 	t.Cleanup(srv.Close)
@@ -75,36 +73,27 @@ func TestRawLargeWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return raw, file
+}
+
+// rawWriteWindow writes one full window of the file through /raw.
+func rawWriteWindow(t testing.TB, raw *client.Raw, fh uint64) []byte {
+	t.Helper()
 	body := bytes.Repeat([]byte("abcdefgh"), raw.Max()/8)
-	n, err := raw.Write(ctx, file.Fh, 0, body)
+	n, err := raw.Write(context.Background(), fh, 0, body)
 	if err != nil || n != len(body) {
 		t.Fatalf("write %d %v", n, err)
 	}
+	return body
+}
+
+func TestRawLargeWrite(t *testing.T) {
+	raw, file := rawFile(t)
+	body := rawWriteWindow(t, raw, file.Fh)
 	got := make([]byte, len(body))
-	m, err := raw.ReadInto(ctx, file.Attr.Ino, 0, 0, got)
+	m, err := raw.ReadInto(context.Background(), file.Attr.Ino, 0, 0, got)
 	if err != nil || m != len(body) || !bytes.Equal(got, body) {
 		t.Fatalf("read %d %v equal=%v", m, err, bytes.Equal(got, body))
-	}
-	pipe, err := local.NewPipe(len(body) + wire.RawSpare)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { pipe.Close() })
-	m, err = raw.ReadToPipe(ctx, file.Attr.Ino, 0, 0, len(body), pipe.WriteFd())
-	if err != nil || m != len(body) {
-		t.Fatalf("pipe read %d %v", m, err)
-	}
-	got = make([]byte, len(body))
-	off := 0
-	for off < len(got) {
-		c, err := unix.Read(pipe.ReadFd(), got[off:])
-		if err != nil || c == 0 {
-			t.Fatalf("pipe body at %d %v", off, err)
-		}
-		off += c
-	}
-	if !bytes.Equal(got, body) {
-		t.Fatal("pipe mismatch")
 	}
 }
 

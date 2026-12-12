@@ -52,7 +52,7 @@ move or change a function. Use `.agents/ap.py` for edits.
 - [x] **T2 `internal/local` on Darwin**: statfs, timestamps, `utimes`,
   `rename` with `RENAME_EXCL`, `copyfilerange` per the decision, no
   splice and no pipe pool. `GOOS=darwin` builds for both arches.
-- [ ] **T3 `cmd/fs-relay` on Darwin**: `/raw` without `MSG_MORE` and
+- [x] **T3 `cmd/fs-relay` on Darwin**: `/raw` without `MSG_MORE` and
   without `SpliceMove`, with `pread`/`pwrite`. Send the frame header
   and data in one `writev`, or set `TCP_NOPUSH`, in place of
   `MSG_MORE`. The `/raw` answer is

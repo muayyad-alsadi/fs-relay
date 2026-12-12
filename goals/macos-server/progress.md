@@ -49,3 +49,25 @@ The Go code on both is the same for the server.
 - `GOOS=darwin go vet ./internal/local` passes for arm64 and amd64.
   Linux sizes: the same as after T1.
 <!-- END T2 -->
+<!-- BEGIN T3 -->
+
+## T3 `cmd/fs-relay` on Darwin
+
+- `raw_linux.go`: `rawBuf` is an alias of `local.Pipe`; `rawRead`,
+  `rawWrite`, `spliceIn`, `spliceOut`, `dupRaw` moved here unchanged;
+  `msgMore` is `MSG_MORE`.
+- `raw_darwin.go`: `rawBuf` is one buffer and the connection. A read
+  puts the reply header in front of the data and sends both in one
+  send, in place of `MSG_MORE`. A write reads the data from the
+  connection, then calls `Tree.WriteAt`.
+- The server window stays as on Linux; `Fsr-Raw-Min: 0` waits for the
+  T9 throughput check.
+- Tests: `rawFile` and `rawWriteWindow` helpers; the pipe read is in
+  `raw_linux_test.go`.
+- Finding, outside this goal: a full window spliced into a pipe of
+  `len + RawSpare` stalls on a cold connection ("splice: stalled").
+  The old test passed only because a memory read ran first. The mount
+  sizes its pipe the same way (`cmd/fs-relay-bind/route_linux.go`
+  `readPipe`). Recorded as a Sila lesson.
+- Linux sizes: the same as after T1.
+<!-- END T3 -->
