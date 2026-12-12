@@ -73,14 +73,14 @@ func open(ctx context.Context, t *Tree, p wire.Params) (wire.Result, error) {
 }
 
 func openFlags(flags uint32) int {
-	out := int(flags & syscall.O_ACCMODE)
-	if flags&syscall.O_TRUNC != 0 {
+	out := int(flags & wire.OpenAccMode)
+	if flags&wire.OpenTrunc != 0 {
 		out |= os.O_TRUNC
 	}
-	if flags&syscall.O_EXCL != 0 {
+	if flags&wire.OpenExcl != 0 {
 		out |= os.O_EXCL
 	}
-	if flags&syscall.O_SYNC != 0 {
+	if flags&wire.OpenSync != 0 {
 		out |= os.O_SYNC
 	}
 	return out

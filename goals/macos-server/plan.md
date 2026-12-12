@@ -28,7 +28,7 @@ move or change a function. Use `.agents/ap.py` for edits.
 
 ## Execution Steps
 
-- [ ] **T0 Linux baseline** (on `main`):
+- [x] **T0 Linux baseline** (on `main`):
   `just bench . "./internal/local ./internal/wire" 10` into
   `goals/macos-server/bench-before.txt`. `go tool nm -size` of the
   `fs-relay` binary, filtered to the hot functions in `facts.md`, into
@@ -37,7 +37,7 @@ move or change a function. Use `.agents/ap.py` for edits.
   `httptest`, in a `test:` commit first. Record the callers of
   `openFlags` and `errnoCode` too, and the `-gcflags=-m` inline lines
   for both.
-- [ ] **T1 Wire numbers** (server and Mac client):
+- [x] **T1 Wire numbers** (server and Mac client):
   - errno: move the client table to `internal/wire/errno_darwin.go`;
     add the identity `errno_linux.go`; the three server sites and the
     client call it.

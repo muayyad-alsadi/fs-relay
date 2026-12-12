@@ -181,7 +181,7 @@ FlatBuffers is the only filesystem wire. The content type is `application/x-flat
 
 `setlkw` is an ordinary call and returns at once. A conflict is `EAGAIN`. The mount waits on its one event stream, then calls `setlkw` again. The server sends a release event only when a mount is waiting. A dropped stream cannot lose the wait: the release is replayed after a rejoin, and a one-second retry bounds anything missed.
 
-`namespace` is required and must match the URL. The other fields are the kernel arguments the method needs: `inode`, `inodes`, `name`, `new_inode`, `new_name`, `fh`, `mode`, `flags`, `offset`, `size`, `data`, `target`, `valid`, `atime`, `mtime`, `uid`, `gid`, `mask`. `inodes` is the list for `reads` and `readdirs`. `valid` uses the Linux FUSE `FATTR_*` bits. Empty strings and empty byte vectors are absent. A numeric zero is present. `valid` still says which setattr fields count, so a size or owner of zero is applied. A missing required field is HTTP 400. A name of `.`, `..`, or one that contains `/` or NUL is `EINVAL`.
+`namespace` is required and must match the URL. The other fields are the kernel arguments the method needs: `inode`, `inodes`, `name`, `new_inode`, `new_name`, `fh`, `mode`, `flags`, `offset`, `size`, `data`, `target`, `valid`, `atime`, `mtime`, `uid`, `gid`, `mask`. `inodes` is the list for `reads` and `readdirs`. `valid` uses the Linux FUSE `FATTR_*` bits. `flags` on `open` and `create` use the Linux `O_*` values, and on `rename` the Linux `RENAME_*` values, on every platform. A Mac mount converts its own numbers before it sends. An errno with no Linux number becomes `EIO`. Empty strings and empty byte vectors are absent. A numeric zero is present. `valid` still says which setattr fields count, so a size or owner of zero is applied. A missing required field is HTTP 400. A name of `.`, `..`, or one that contains `/` or NUL is `EINVAL`.
 
 Under `FSR1`, field identity is declaration order. A table only grows by a field appended at the end. Reordering, inserting, deleting, or changing a type needs a new file identifier.
 
@@ -264,8 +264,8 @@ This is what SQLite's rollback journal needs (SHARED, RESERVED and EXCLUSIVE byt
 ## Packages
 
 - `cmd/fs-relay`: flags, `update`/`version`/`help` subcommands and `-update`, 12-hour cached release check in the background on startup and synchronously on `version`/`-version` (development builds and `FS_RELAY_NO_UPDATE_CHECK` skip it), HTTP decode and encode, the raw connection, calls `internal/local`.
-- `cmd/fs-relay-bind`: flags, `update`/`version`/`help` subcommands and `-update` (`version` prints its build; `update` delegates to a co-located `fs-relay` or updates `fs-relay-bind` directly), FUSE nodes and the errno mapping, calls `internal/client`.
-- `internal/wire`: FlatBuffers types, the schema, the generated file, and the raw header codec. No HTTP, no FUSE, no `os`.
+- `cmd/fs-relay-bind`: flags, `update`/`version`/`help` subcommands and `-update` (`version` prints its build; `update` delegates to a co-located `fs-relay` or updates `fs-relay-bind` directly), FUSE nodes, calls `internal/client`.
+- `internal/wire`: FlatBuffers types, the schema, the generated file, the raw header codec, and the conversion of errno, open flags, and rename flags between the host and the wire (the identity on Linux). No HTTP, no FUSE, no `os`.
 - `internal/local`: the directory, the inode map, handles, locks, and the pipe used by splice. Owns every `os` call and the error sentinels.
 - `internal/client`: the POST, the websocket, the `join` stream, and the raw connection.
 

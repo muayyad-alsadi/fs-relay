@@ -191,7 +191,7 @@ func errnoCode(err error) syscall.Errno {
 
 func rawReply(rc syscall.RawConn, errno syscall.Errno, n int, more bool) error {
 	var buf [wire.RawRepLen]byte
-	if err := wire.PutRawReply(buf[:], wire.RawReply{Errno: uint32(errno), Length: uint32(n)}); err != nil {
+	if err := wire.PutRawReply(buf[:], wire.RawReply{Errno: wire.ErrnoToWire(errno), Length: uint32(n)}); err != nil {
 		return err
 	}
 	flags := 0

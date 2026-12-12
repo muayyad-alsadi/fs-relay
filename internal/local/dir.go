@@ -145,7 +145,7 @@ func rename(ctx context.Context, t *Tree, p wire.Params) (wire.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return wire.Result{}, err
 	}
-	if p.Flags&^uint32(unix.RENAME_NOREPLACE) != 0 {
+	if p.Flags&^wire.RenameNoReplace != 0 {
 		return wire.Result{}, syscall.EINVAL
 	}
 	return t.withW(func() (wire.Result, error) {

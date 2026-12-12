@@ -8,9 +8,11 @@ SHOULD, SHOULD NOT, and MAY are used as in RFC 2119 and RFC 8174.
 - Return an error, or log it. You MUST NOT do both.
 - Wrap with context: `fmt.Errorf("mkdir %s: %w", name, err)`.
 - Match with `errors.Is` or `errors.As`. You MUST NOT compare error strings.
-- An errno travels as a number. `internal/local` returns `syscall.Errno` or
-  wraps it. One table in `cmd/fs-relay` turns an error into `error.code`.
-  One table in `cmd/fs-relay-bind` turns the code back into an errno.
+- An errno travels as a number: the Linux number on every platform.
+  `internal/local` returns `syscall.Errno` or wraps it. One table in
+  `internal/wire` (`ErrnoToWire`, `ErrnoFromWire`) converts both ways; on
+  Linux it is the identity. Open and rename flags use `OpenToWire` and
+  `RenameToWire` the same way.
 - No `panic` outside a startup invariant.
 
 ## Functions
