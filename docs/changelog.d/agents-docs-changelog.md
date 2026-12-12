@@ -6,6 +6,8 @@
   `just complexity <package>` lists the most complex functions.
 - For contributors: `just ack` accepts one quality finding at a time, with a
   reason that names where the decision is recorded.
+- For contributors: `ap` applies a batch of file edits in one step and
+  prints a short report. `docs/agents/ansible.md` shows how to use it.
 
 ### Changed
 

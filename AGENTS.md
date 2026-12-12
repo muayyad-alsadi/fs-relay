@@ -23,6 +23,44 @@ RFC 2119 and RFC 8174. When you depart from a SHOULD, say so and why in the PR.
     `--signatures-only` or `--token-budget=2000` to keep it short.
   - `ripwire . --callers=SYM` and `--callees=SYM`: one hop up or down.
   - `ripwire . --impact=SYM`: the blast radius, before you change SYM.
+- Agents SHOULD act (edit files, download, unarchive, call APIs) by
+  running `.agents/ap.py <<'YML'` with Ansible tasks on stdin. When you
+  act in another way, say why in your report.
+  - It is idempotent: a second run reports `Changed 0`.
+  - One batch can loop, find, edit, and report.
+  - Put many tasks in one batch: one round trip.
+  - Optionally pass `--check --diff` to preview.
+  - One Bash call can run the batch with `--check --diff`, and then
+    without it. The apply then runs before you read the diff.
+  - Common modules: `replace`, `lineinfile`, `blockinfile` (with
+    `insertafter`), `copy` (with `content` in Jinja2, including
+    `from_json` and `to_nice_json`), `community.general.xml` (with
+    `xpath`), `community.general.ini_file`, `debug`, and `slurp`.
+  - Task keywords: `when`, `register`, `loop`, `check_mode`,
+    `changed_when`, `failed_when`.
+  - Module options: `validate: 'python3 -m json.tool %s'` on the edit
+    modules; `that` and `fail_msg` on `assert`.
+  - Details: [ansible.md](docs/agents/ansible.md).
+
+```bash
+.agents/ap.py <<'YML'
+# set a key: replace the line, or add it
+- lineinfile: {path: .env, regexp: '^PORT=', line: 'PORT=8080'}
+# one line for each item; make the file if it is missing
+- lineinfile: {path: .gitignore, line: '{{ item }}', create: true}
+  loop: [/dist/, '*.log', .env]
+# add a block at the end; a second run replaces it, not adds it
+- blockinfile:
+    path: README.md
+    marker: '<!-- {mark} ap: license -->'
+    insertafter: EOF
+    block: |
+      ## License
+
+      MIT
+YML
+```
+
 - Sila searches shared memory: lessons, fixes, and decisions from past
   sessions in this project and in other projects. When you are stuck on an
   error, or before you design a fix, you MUST search Sila first. Another Go
