@@ -64,7 +64,7 @@ move or change a function. Use `.agents/ap.py` for edits.
   request string (`key_linux.go`, identity). Test on `macos-15`:
   `Foo` and `foo`, NFC and NFD `é`, get one inode. If `F_GETPATH`
   does not give the stored form, stop and report to the user.
-- [ ] **T5 Self-update on a Mac** (last; MAY move to a later release):
+- [x] **T5 Self-update on a Mac** (last; MAY move to a later release):
   `fs-relay update` reads the universal zip, per the decision.
   `update_linux.go` keeps the tar.gz.
 - [x] **T6 Build and CI**: add `fs-relay` to `darwin_bins`; extend

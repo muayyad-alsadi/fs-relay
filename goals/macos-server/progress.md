@@ -110,3 +110,21 @@ The Go code on both is the same for the server.
 - Linux-only tests: `splice_linux_test.go`, `raw_linux_test.go`.
 - `just verify` exit 0; `just lint` no gating rows.
 <!-- END T6 -->
+<!-- BEGIN T5 -->
+
+## T5 Self-update on a Mac
+
+- `update_linux.go`: `serverAssetName` (the tar.gz, as before) and the
+  tar reader, moved from `update.go` unchanged.
+- `update_darwin.go`: the asset is `fs-relay-macos-universal.zip`. It
+  reads only the `fs-relay` and `fs-relay-bind` entries; others are
+  ignored, so no path from the zip is used.
+- Decision said "copy the zip code from the client". I wrote a smaller
+  reader that returns both binaries, as `extractTarGzBinaries` does,
+  because the client reader returns only `fs-relay-bind`.
+- Tests: `makeReleaseArchive` per platform; the update and install
+  tests use it. Darwin tests check a zip without the server and a zip
+  with a `../evil` entry.
+- The moves used one ap.py batch: `slurp` + `regex_search` +
+  `copy` + `replace`.
+<!-- END T5 -->

@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -62,8 +61,7 @@ func TestSelfUpdateInstallDirPermission(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("directory permission bits do not apply to root")
 	}
-	tarName := "fs-relay-" + runtime.GOOS + "-" + runtime.GOARCH + ".tar.gz"
-	tarBytes, tarSum := makeReleaseTarGz(t, map[string][]byte{
+	tarName, tarBytes, tarSum := makeReleaseArchive(t, map[string][]byte{
 		"fs-relay":      []byte("new-relay"),
 		"fs-relay-bind": []byte("new-bind"),
 	})
