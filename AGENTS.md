@@ -35,6 +35,10 @@ RFC 2119 and RFC 8174. When you depart from a SHOULD, say so and why in the PR.
   - Optionally pass `--check --diff` to preview.
   - One Bash call can run the batch with `--check --diff`, and then
     without it. The apply then runs before you read the diff.
+  - After a batch that edits files, SHOULD run it again with `--check`
+    in the same call (see the second example). It MUST report
+    `Changed 0`; a task that still changes would edit again on each
+    run.
   - `just roles` lists the roles in `.agents/roles` and their vars.
   - Common modules: `replace`, `lineinfile`, `blockinfile` (with
     `insertafter`), `copy` (with `content` in Jinja2, including
@@ -131,6 +135,17 @@ AP_TEXT_END
   when: not ansible_check_mode
 YML
 rm -rf "$d"
+```
+
+```bash
+# keep the batch in $t, apply it, then rerun it with --check: the rerun
+# writes nothing and MUST print "Changed 0"
+t=$(cat <<'YML'
+- lineinfile: {path: .env, regexp: '^PORT=', line: 'PORT=8080'}
+- lineinfile: {path: .gitignore, line: .env, create: true}
+YML
+)
+.agents/ap.py <<<"$t" && .agents/ap.py --check <<<"$t" | tail -1
 ```
 
 - Sila searches shared memory: lessons, fixes, and decisions from past
