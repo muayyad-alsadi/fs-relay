@@ -76,6 +76,25 @@ sizes pattern:
     go tool nm -size -sort address "$bin" | grep -E {{ quote(pattern) }} | awk '{print $2, $3, $4}' | sort -k3
     go build -gcflags=-m -o /dev/null ./cmd/fs-relay ./internal/local 2>&1 | grep -E {{ quote(pattern) }} | grep -E 'can inline|inlining call' | sort -u
 # END ap: sizes
+# BEGIN ap: sizes-diff
+
+# compiled size of every server function against another revision; only
+# changed rows print; e.g. just sizes-diff main
+sizes-diff rev:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export LC_ALL=C
+    tmp=$(mktemp -d)
+    trap 'git worktree remove --force "$tmp/base" >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
+    git worktree add -q --detach "$tmp/base" {{ quote(rev) }}
+    (cd "$tmp/base" && go build -trimpath -o "$tmp/old" ./cmd/fs-relay)
+    go build -trimpath -o "$tmp/new" ./cmd/fs-relay
+    for v in old new; do
+        go tool nm -size "$tmp/$v" | awk '$3=="T"||$3=="t"{print $4, $2}' | grep -E '^(main\.|fs-relay/internal/)' | sort > "$tmp/$v.sz"
+    done
+    echo "function old new ($(wc -l < "$tmp/old.sz") functions at {{ rev }})"
+    join -a1 -a2 -e MISSING -o 0,1.2,2.2 "$tmp/old.sz" "$tmp/new.sz" | awk '$2!=$3'
+# END ap: sizes-diff
 
 # remove built binaries, test binaries, and dist/
 clean:

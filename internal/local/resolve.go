@@ -195,7 +195,7 @@ func (w *walker) result(t *Tree, ns string) wire.Result {
 		slices.Sort(res.Paths)
 		res.Inodes = make([]uint64, n)
 		for i, path := range res.Paths {
-			res.Inodes[i] = t.assign(ns, path)
+			res.Inodes[i] = t.assign(ns, t.storedPath(ns, path))
 		}
 	}
 	slices.Sort(w.missing)

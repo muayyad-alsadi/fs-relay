@@ -44,7 +44,7 @@ func lookup(ctx context.Context, t *Tree, p wire.Params) (wire.Result, error) {
 		return wire.Result{}, err
 	}
 	return t.withR(func() (wire.Result, error) {
-		rel, abs, err := child(t, p.Namespace, p.Inode, p.Name)
+		rel, abs, err := childKey(t, p.Namespace, p.Inode, p.Name)
 		if err != nil {
 			return wire.Result{}, wrap("lookup", err)
 		}

@@ -71,3 +71,28 @@ The Go code on both is the same for the server.
   `readPipe`). Recorded as a Sila lesson.
 - Linux sizes: the same as after T1.
 <!-- END T3 -->
+<!-- BEGIN T4 -->
+
+## T4 Volume case and form
+
+- `childKey` (`path.go`) is `child` plus `storedRel`. `lookup`,
+  `create`, `remove`, and the old name of `rename` use it. The new
+  name of `rename` keeps the request spelling, so a case-only rename
+  works. `walker.result` uses `storedPath`.
+- `key_linux.go`: both are identities; the compiler inlines them.
+- `key_darwin.go`: open with `O_EVTONLY|O_SYMLINK|O_NONBLOCK`, then
+  `F_GETPATH`, then take the last name. A file with more than one hard
+  link keeps the request name, because `F_GETPATH` can name another
+  link.
+- Tests on `macos-15` (`key_darwin_test.go`): one inode for `Foo` and
+  `foo`, NFC and NFD; unlink by another spelling forgets the entry;
+  case-only rename; a hard link keeps its name. Each test skips on a
+  case-sensitive volume.
+- Not verified yet: that `F_GETPATH` gives the stored form on APFS.
+  The `macos-15` run of these tests is the check; if they fail, stop
+  and report to the user (plan T4).
+- `just sizes-diff e0c320f`: 4 of 394 functions changed:
+  `rename.func1` 901 to 874, `renameAt` new (156), `statfs.func1` 628
+  to 662, `writeCall` 750 to 751. None is on the read, write, lookup,
+  readdir, or raw path.
+<!-- END T4 -->

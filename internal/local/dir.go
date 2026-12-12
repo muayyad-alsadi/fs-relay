@@ -116,7 +116,7 @@ func remove(ctx context.Context, t *Tree, p wire.Params, op string, fn func(stri
 		return wire.Result{}, err
 	}
 	return t.withW(func() (wire.Result, error) {
-		rel, abs, err := child(t, p.Namespace, p.Inode, p.Name)
+		rel, abs, err := childKey(t, p.Namespace, p.Inode, p.Name)
 		if err != nil {
 			return wire.Result{}, wrap(op, err)
 		}
@@ -136,7 +136,7 @@ func rename(ctx context.Context, t *Tree, p wire.Params) (wire.Result, error) {
 		return wire.Result{}, syscall.EINVAL
 	}
 	return t.withW(func() (wire.Result, error) {
-		oldRel, oldAbs, err := child(t, p.Namespace, p.Inode, p.Name)
+		oldRel, oldAbs, err := childKey(t, p.Namespace, p.Inode, p.Name)
 		if err != nil {
 			return wire.Result{}, wrap("rename", err)
 		}

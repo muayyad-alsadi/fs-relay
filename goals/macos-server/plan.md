@@ -59,7 +59,7 @@ move or change a function. Use `.agents/ap.py` for edits.
   the only signal to the client. Serve a window. If a Mac run (T9)
   shows the buffered path is not faster than the envelope, send
   `Fsr-Raw-Min: 0`. Builds for both arches.
-- [ ] **T4 Volume case and form**: on Darwin, key inodes on the real
+- [x] **T4 Volume case and form**: on Darwin, key inodes on the real
   path from `fcntl(F_GETPATH)` (`key_darwin.go`). Linux keeps the
   request string (`key_linux.go`, identity). Test on `macos-15`:
   `Foo` and `foo`, NFC and NFD `é`, get one inode. If `F_GETPATH`
