@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -721,8 +722,9 @@ func TestReaddirCursorLifecycle(t *testing.T) {
 	tr.pageMax = 2
 	tr.cursorCap = 2
 	tr.cursorTTL = 10 * time.Second
-	now := time.Unix(1000, 0)
-	tr.now = func() time.Time { return now }
+	var nowSec atomic.Int64
+	nowSec.Store(1000)
+	tr.now = func() time.Time { return time.Unix(nowSec.Load(), 0) }
 	if err := os.Mkdir(filepath.Join(root, "other"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -761,9 +763,9 @@ func TestReaddirCursorLifecycle(t *testing.T) {
 
 	// Cap eviction: 3rd cursor evicts the oldest.
 	cA := call(t, tr, wire.Readdir, wire.Params{Inode: 1, Client: "c1"}).Next
-	now = now.Add(time.Second)
+	nowSec.Add(1)
 	cB := call(t, tr, wire.Readdir, wire.Params{Inode: 1, Client: "c2"}).Next
-	now = now.Add(time.Second)
+	nowSec.Add(1)
 	cC := call(t, tr, wire.Readdir, wire.Params{Inode: 1, Client: "c1"}).Next
 	assertCursorCount(t, tr, 2)
 	if got := errnoOf(t, callErr(t, tr, wire.Readdir, wire.Params{Inode: 1, Cursor: cA, Client: "c1"})); got != syscall.ESTALE {
@@ -777,7 +779,7 @@ func TestReaddirCursorLifecycle(t *testing.T) {
 	}
 
 	// TTL expiry drops c2's cursor.
-	now = now.Add(15 * time.Second)
+	nowSec.Add(15)
 	if got := errnoOf(t, callErr(t, tr, wire.Readdir, wire.Params{Inode: 1, Cursor: cB, Client: "c2"})); got != syscall.ESTALE {
 		t.Fatalf("expired = %v, want ESTALE", got)
 	}
@@ -811,5 +813,79 @@ func TestReadsPacksBeyondOld32Cap(t *testing.T) {
 	got := call(t, tr, wire.Reads, wire.Params{Inodes: inodes})
 	if len(got.Blobs) != count {
 		t.Fatalf("blobs = %d, want %d", len(got.Blobs), count)
+	}
+}
+
+func TestReaddirRenameBetweenPages(t *testing.T) {
+	for _, recreate := range []bool{false, true} {
+		name := "rename"
+		if recreate {
+			name = "rename-and-recreate-old"
+		}
+		t.Run(name, func(t *testing.T) {
+			tr, root := newTree(t)
+			tr.pageMax = 2
+			oldDir := call(t, tr, wire.Mkdir, wire.Params{Inode: 1, Name: "old"})
+			seedDirFiles(t, filepath.Join(root, "demo", "old"), 6)
+			p1 := call(t, tr, wire.Readdir, wire.Params{Inode: oldDir.Attr.Ino, Client: "c1"})
+			if p1.Next == "" {
+				t.Fatal("expected multi-page cursor")
+			}
+			call(t, tr, wire.Rename, wire.Params{Inode: 1, Name: "old", NewInode: 1, NewName: "moved"})
+			recreatedInos := map[uint64]bool{}
+			if recreate {
+				fresh := call(t, tr, wire.Mkdir, wire.Params{Inode: 1, Name: "old"})
+				seedDirFiles(t, filepath.Join(root, "demo", "old"), 6)
+				for _, e := range call(t, tr, wire.Readdir, wire.Params{Inode: fresh.Attr.Ino}).Entries {
+					recreatedInos[e.Ino] = true
+				}
+			}
+			verifyRenamedPages(t, tr, oldDir.Attr.Ino, p1.Next, recreatedInos)
+		})
+	}
+}
+
+func verifyRenamedPages(t *testing.T, tr *Tree, dirIno uint64, cursor string, forbidden map[uint64]bool) {
+	t.Helper()
+	for cursor != "" {
+		res := call(t, tr, wire.Readdir, wire.Params{Inode: dirIno, Cursor: cursor, Client: "c1"})
+		for _, e := range res.Entries {
+			if forbidden[e.Ino] {
+				t.Fatalf("child %q got inode %d from recreated old directory", e.Name, e.Ino)
+			}
+			look := call(t, tr, wire.Lookup, wire.Params{Inode: dirIno, Name: e.Name})
+			if look.Attr.Ino != e.Ino {
+				t.Fatalf("child %q inode %d != moved lookup inode %d", e.Name, e.Ino, look.Attr.Ino)
+			}
+		}
+		cursor = res.Next
+	}
+}
+
+func TestReaddirCursorScheduledExpiry(t *testing.T) {
+	tr, root := newTree(t)
+	tr.pageMax = 2
+	tr.cursorTTL = 20 * time.Millisecond
+	seedDirFiles(t, filepath.Join(root, "demo"), 6)
+	p1 := call(t, tr, wire.Readdir, wire.Params{Inode: 1})
+	if p1.Next == "" {
+		t.Fatal("expected cursor")
+	}
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		tr.cmu.Lock()
+		n := len(tr.cursors)
+		tr.cmu.Unlock()
+		if n == 0 {
+			return
+		}
+		select {
+		case <-tick.C:
+		case <-deadline.C:
+			t.Fatalf("abandoned cursor not reaped; %d still open", n)
+		}
 	}
 }

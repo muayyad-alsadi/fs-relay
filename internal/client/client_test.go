@@ -15,6 +15,7 @@ import (
 
 func TestEvictQueueCoalescesAndCollapses(t *testing.T) {
 	q := newEvictQueue(4)
+	q.start(context.Background())
 	defer q.close()
 	// Fill the 32-slot channel buffer and overflow the 4-entry pending cap
 	// without reading a single event: push must never block.

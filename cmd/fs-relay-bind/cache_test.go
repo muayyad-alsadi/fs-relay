@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"syscall"
 	"testing"
 
 	"fs-relay/internal/wire"
@@ -140,6 +141,7 @@ func TestDirLRUEvictionAndEntryBudget(t *testing.T) {
 
 type stubPageCaller struct {
 	pages    map[string]wire.Result
+	errs     map[string]error
 	released []string
 }
 
@@ -149,6 +151,9 @@ func (s *stubPageCaller) Call(_ context.Context, method string, p wire.Params) (
 	if method == wire.Releasedir {
 		s.released = append(s.released, p.Cursor)
 		return wire.Result{}, nil
+	}
+	if err := s.errs[p.Cursor]; err != nil {
+		return wire.Result{}, err
 	}
 	return s.pages[p.Cursor], nil
 }
@@ -185,5 +190,42 @@ func TestDirHandlePaginationAndEarlyRelease(t *testing.T) {
 	d.Releasedir(ctx, 0)
 	if len(c.released) != 1 || c.released[0] != "p2" {
 		t.Fatalf("released cursors = %v, want [p2]", c.released)
+	}
+}
+
+func TestDirHandleContinuationEpochAndError(t *testing.T) {
+	k := newKernel()
+	parent := &node{k: k, ino: 1}
+	c := &stubPageCaller{
+		pages: map[string]wire.Result{
+			"":   {Entries: []wire.Dirent{{Name: "a", Attr: wire.Attr{Ino: 2}}}, Next: "p2"},
+			"p2": {Entries: []wire.Dirent{{Name: "b", Attr: wire.Attr{Ino: 3}}}, Next: "p3"},
+		},
+		errs: map[string]error{"p3": &wire.Error{Code: uint32(syscall.ESTALE), Message: "stale"}},
+	}
+	d := &dirHandle{parent: parent, c: c, ino: 1}
+	ctx := context.Background()
+	if _, errno := d.Readdirent(ctx); errno != 0 {
+		t.Fatalf("page 1: %v", errno)
+	}
+	gen1 := d.gen
+	// Resync between pages: continuation must keep initial gen1.
+	k.drop(wire.Change{})
+	if _, errno := d.Readdirent(ctx); errno != 0 {
+		t.Fatalf("page 2: %v", errno)
+	}
+	if d.gen != gen1 {
+		t.Fatalf("d.gen = %d after resync, want initial %d", d.gen, gen1)
+	}
+	// Continuation error must persist across retries until Seekdir(0) and keep cursor releasable.
+	if _, errno := d.Readdirent(ctx); errno != syscall.ESTALE {
+		t.Fatalf("page 3 err = %v, want ESTALE", errno)
+	}
+	if _, errno := d.Readdirent(ctx); errno != syscall.ESTALE {
+		t.Fatalf("retry after err = %v, want ESTALE (not EOF)", errno)
+	}
+	d.Releasedir(ctx, 0)
+	if len(c.released) != 1 || c.released[0] != "p3" {
+		t.Fatalf("released = %v, want [p3]", c.released)
 	}
 }

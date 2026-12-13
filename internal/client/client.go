@@ -51,32 +51,42 @@ const maxPendingEvicts = 4096
 // push never blocks, coalesces duplicate (Parent, Name) changes, and
 // collapses to a single resync if pending changes exceed cap.
 type evictQueue struct {
-	mu     sync.Mutex
-	cap    int
-	resync bool
-	order  []wire.Change
-	seen   map[wire.Change]struct{}
-	wake   chan struct{}
-	done   chan struct{}
-	closed bool
-	out    chan wire.Change
-	wg     sync.WaitGroup
+	mu      sync.Mutex
+	cap     int
+	resync  bool
+	order   []wire.Change
+	seen    map[wire.Change]struct{}
+	wake    chan struct{}
+	done    chan struct{}
+	started bool
+	closed  bool
+	out     chan wire.Change
+	wg      sync.WaitGroup
 }
 
 func newEvictQueue(capN int) *evictQueue {
 	if capN <= 0 {
 		capN = maxPendingEvicts
 	}
-	q := &evictQueue{
+	return &evictQueue{
 		cap:  capN,
 		seen: map[wire.Change]struct{}{},
 		wake: make(chan struct{}, 1),
 		done: make(chan struct{}),
 		out:  make(chan wire.Change, 32),
 	}
+}
+
+func (q *evictQueue) start(ctx context.Context) {
+	q.mu.Lock()
+	if q.started || q.closed {
+		q.mu.Unlock()
+		return
+	}
+	q.started = true
 	q.wg.Add(1)
-	go q.pump()
-	return q
+	q.mu.Unlock()
+	go q.pump(ctx)
 }
 
 func (q *evictQueue) push(ch wire.Change) {
@@ -134,7 +144,7 @@ func (q *evictQueue) pop() (wire.Change, bool) {
 	return ch, true
 }
 
-func (q *evictQueue) pump() {
+func (q *evictQueue) pump(ctx context.Context) {
 	defer q.wg.Done()
 	for {
 		ch, ok := q.pop()
@@ -142,12 +152,16 @@ func (q *evictQueue) pump() {
 			select {
 			case <-q.wake:
 				continue
+			case <-ctx.Done():
+				return
 			case <-q.done:
 				return
 			}
 		}
 		select {
 		case q.out <- ch:
+		case <-ctx.Done():
+			return
 		case <-q.done:
 			return
 		}
@@ -181,24 +195,28 @@ func (c *Client) ensure() {
 // Releases returns the current release broadcast. A release closes it and
 // installs a new one, so every waiter wakes and the reader never blocks.
 func (c *Client) Releases() <-chan struct{} {
-	c.ensure()
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	ch := c.ensureRelLocked()
+	c.mu.Unlock()
+	return ch
+}
+
+func (c *Client) notifyRelease() {
+	next := make(chan struct{})
+	c.mu.Lock()
+	prev := c.rel
+	c.rel = next
+	c.mu.Unlock()
+	if prev != nil {
+		close(prev)
+	}
+}
+
+func (c *Client) ensureRelLocked() chan struct{} {
 	if c.rel == nil {
 		c.rel = make(chan struct{})
 	}
 	return c.rel
-}
-
-func (c *Client) notifyRelease() {
-	c.ensure()
-	c.mu.Lock()
-	ch := c.rel
-	c.rel = make(chan struct{})
-	c.mu.Unlock()
-	if ch != nil {
-		close(ch)
-	}
 }
 
 // Call posts method and returns the result. A filesystem failure is *wire.Error.

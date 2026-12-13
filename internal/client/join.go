@@ -23,6 +23,7 @@ const (
 // A refused token is returned and is not retried.
 func (c *Client) Listen(ctx context.Context) error {
 	c.ensure()
+	c.evicts.start(ctx)
 	defer c.evicts.close()
 	var id string
 	drops := 0

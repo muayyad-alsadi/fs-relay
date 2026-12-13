@@ -210,6 +210,7 @@ type dirHandle struct {
 	attrs  map[string]wire.Attr
 	i      int
 	next   string
+	err    syscall.Errno
 	paged  bool
 	loaded bool
 }
@@ -222,6 +223,9 @@ var (
 )
 
 func (d *dirHandle) Readdirent(ctx context.Context) (*fuse.DirEntry, syscall.Errno) {
+	if d.err != 0 {
+		return nil, d.err
+	}
 	if !d.loaded {
 		if errno := d.load(ctx); errno != 0 {
 			return nil, errno
@@ -264,16 +268,12 @@ func (d *dirHandle) load(ctx context.Context) syscall.Errno {
 }
 
 func (d *dirHandle) loadNext(ctx context.Context) syscall.Errno {
-	var gen uint64
-	if d.parent != nil && d.parent.k != nil {
-		gen = d.parent.k.epoch()
-	}
 	res, err := d.c.Call(ctx, wire.Readdir, wire.Params{Inode: d.ino, Cursor: d.next})
 	if err != nil {
-		d.next = ""
-		return toErrno(err)
+		d.err = toErrno(err)
+		return d.err
 	}
-	d.store(gen, res.Entries, res.Next)
+	d.store(d.gen, res.Entries, res.Next)
 	return 0
 }
 
@@ -315,6 +315,7 @@ func (d *dirHandle) Seekdir(ctx context.Context, off uint64) syscall.Errno {
 	if off != 0 {
 		return syscall.ENOTSUP
 	}
+	d.err = 0
 	if d.paged {
 		d.closeCursor(ctx)
 		d.loaded = false

@@ -322,11 +322,18 @@ func (k *kernel) dir(ino uint64) ([]wire.Dirent, bool) {
 // own timeouts.
 func (k *kernel) resync() {
 	k.mu.Lock()
-	defer k.mu.Unlock()
+	inodes := make([]*fs.Inode, 0, len(k.byID))
+	for _, in := range k.byID {
+		inodes = append(inodes, in)
+	}
 	k.gen.Add(1)
 	k.body, k.bodyLRU, k.who = nil, nil, nil
 	k.dirs, k.dirLRU = nil, nil
 	k.held, k.dirEntries = 0, 0
+	k.mu.Unlock()
+	for _, in := range inodes {
+		in.NotifyContent(0, 0)
+	}
 }
 
 func (k *kernel) drop(ch wire.Change) {

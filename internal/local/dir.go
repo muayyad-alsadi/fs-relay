@@ -27,7 +27,6 @@ type dirCursor struct {
 	f       *os.File
 	ns      string
 	ino     uint64
-	rel     string
 	client  string
 	pending []wire.Dirent
 	used    time.Time
@@ -148,8 +147,8 @@ func firstPage(t *Tree, p wire.Params) (wire.Result, error) {
 	if err != nil {
 		return wire.Result{}, err
 	}
-	cur := &dirCursor{f: f, ns: p.Namespace, ino: p.Inode, rel: rel, client: p.Client}
-	return finishPage(t, cur)
+	cur := &dirCursor{f: f, ns: p.Namespace, ino: p.Inode, client: p.Client}
+	return finishPage(t, cur, rel)
 }
 
 func nextPage(t *Tree, p wire.Params) (wire.Result, error) {
@@ -157,12 +156,17 @@ func nextPage(t *Tree, p wire.Params) (wire.Result, error) {
 	if err != nil {
 		return wire.Result{}, wrap("readdir", err)
 	}
-	return finishPage(t, cur)
+	rel, err := t.relOf(cur.ns, cur.ino)
+	if err != nil {
+		_ = cur.f.Close()
+		return wire.Result{}, wrap("readdir", syscall.ESTALE)
+	}
+	return finishPage(t, cur, rel)
 }
 
-func finishPage(t *Tree, cur *dirCursor) (wire.Result, error) {
+func finishPage(t *Tree, cur *dirCursor, rel string) (wire.Result, error) {
 	maxEntries, maxBytes := t.dirLimits()
-	ents, pending, _, more, err := readDirPage(t, cur.f, cur.ns, cur.rel, cur.pending, maxEntries, maxBytes)
+	ents, pending, _, more, err := readDirPage(t, cur.f, cur.ns, rel, cur.pending, maxEntries, maxBytes)
 	if err != nil {
 		_ = cur.f.Close()
 		return wire.Result{}, err
@@ -172,7 +176,12 @@ func finishPage(t *Tree, cur *dirCursor) (wire.Result, error) {
 		return wire.Result{Entries: ents}, nil
 	}
 	cur.pending = pending
-	return wire.Result{Entries: ents, Next: t.putCursor(cur)}, nil
+	next := t.putCursor(cur)
+	if next == "" {
+		_ = cur.f.Close()
+		return wire.Result{}, wrap("readdir", syscall.ESTALE)
+	}
+	return wire.Result{Entries: ents, Next: next}, nil
 }
 
 func entryBytes(name string) int {
@@ -186,11 +195,12 @@ func readDirPage(t *Tree, f *os.File, ns, rel string, pending []wire.Dirent, max
 	}
 	for len(out) < maxEntries && used < maxBytes {
 		want := min(maxEntries-len(out)+1, dirChunkMax)
-		infos, err := f.Readdir(want)
-		if err != nil && !errors.Is(err, io.EOF) {
-			return nil, nil, 0, false, wrap("readdir", err)
+		infos, readErr := f.Readdir(want)
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			return nil, nil, 0, false, wrap("readdir", readErr)
 		}
 		var overflow []wire.Dirent
+		var err error
 		out, overflow, used, err = appendInfos(t, ns, rel, out, used, maxEntries, maxBytes, infos)
 		if err != nil {
 			return nil, nil, 0, false, err
@@ -198,7 +208,7 @@ func readDirPage(t *Tree, f *os.File, ns, rel string, pending []wire.Dirent, max
 		if len(overflow) > 0 {
 			return out, overflow, used, true, nil
 		}
-		if errors.Is(err, io.EOF) || len(infos) < want {
+		if errors.Is(readErr, io.EOF) {
 			return out, nil, used, false, nil
 		}
 	}
@@ -237,15 +247,27 @@ func appendInfos(t *Tree, ns, rel string, out []wire.Dirent, used, maxEntries, m
 	return out, overflow, used, nil
 }
 
+func nextFileInfo(f *os.File) (os.FileInfo, bool, error) {
+	for {
+		infos, err := f.Readdir(1)
+		if len(infos) > 0 {
+			return infos[0], true, nil
+		}
+		if errors.Is(err, io.EOF) {
+			return nil, false, nil
+		}
+		if err != nil {
+			return nil, false, wrap("readdir", err)
+		}
+	}
+}
+
 func peekMore(t *Tree, f *os.File, ns, rel string, out []wire.Dirent, used int) ([]wire.Dirent, []wire.Dirent, int, bool, error) {
-	infos, err := f.Readdir(1)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, nil, 0, false, wrap("readdir", err)
+	info, ok, err := nextFileInfo(f)
+	if err != nil || !ok {
+		return out, nil, used, false, err
 	}
-	if len(infos) == 0 {
-		return out, nil, used, false, nil
-	}
-	d, err := direntFromInfo(t, ns, rel, infos[0])
+	d, err := direntFromInfo(t, ns, rel, info)
 	if err != nil {
 		return nil, nil, 0, false, err
 	}
@@ -302,6 +324,10 @@ func (t *Tree) putCursor(cur *dirCursor) string {
 	now, capN, ttl := t.cursorState()
 	cur.used = now
 	t.cmu.Lock()
+	if t.reapClosed {
+		t.cmu.Unlock()
+		return ""
+	}
 	if t.cursors == nil {
 		t.cursors = map[string]*dirCursor{}
 	}
@@ -312,9 +338,39 @@ func (t *Tree) putCursor(cur *dirCursor) string {
 		}
 	}
 	t.cursors[tok] = cur
+	t.startReaperLocked(ttl)
 	t.cmu.Unlock()
 	closeFiles(evicted)
 	return tok
+}
+
+func (t *Tree) startReaperLocked(ttl time.Duration) {
+	if t.reapStop != nil {
+		return
+	}
+	stop := make(chan struct{})
+	t.reapStop = stop
+	interval := max(ttl/2, time.Millisecond)
+	t.reapWG.Add(1)
+	go t.reapLoop(stop, interval)
+}
+
+func (t *Tree) reapLoop(stop <-chan struct{}, interval time.Duration) {
+	defer t.reapWG.Done()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+			now, _, ttl := t.cursorState()
+			t.cmu.Lock()
+			evicted := t.sweepExpiredLocked(now, ttl)
+			t.cmu.Unlock()
+			closeFiles(evicted)
+		}
+	}
 }
 
 func (t *Tree) takeCursor(tok, ns string, ino uint64, client string) (*dirCursor, error) {
@@ -375,6 +431,15 @@ func (t *Tree) dropClientCursors(ns, client string) {
 }
 
 func (t *Tree) closeCursors() error {
+	t.cmu.Lock()
+	t.reapClosed = true
+	stop := t.reapStop
+	t.reapStop = nil
+	t.cmu.Unlock()
+	if stop != nil {
+		close(stop)
+		t.reapWG.Wait()
+	}
 	t.cmu.Lock()
 	cursors := t.cursors
 	t.cursors = nil

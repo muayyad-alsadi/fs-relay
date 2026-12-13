@@ -151,7 +151,6 @@ func (s *Socket) Close() error {
 		err = conn.Close(websocket.StatusNormalClosure, "")
 	}
 	<-s.stopped
-	s.evicts.close()
 	return err
 }
 
@@ -296,6 +295,8 @@ func finish(rp wire.Reply) (wire.Result, error, bool) {
 
 func (s *Socket) serve() {
 	defer close(s.stopped)
+	s.evicts.start(context.Background())
+	defer s.evicts.close()
 	drops := 0
 	again := false
 	for !s.closed.Load() {
