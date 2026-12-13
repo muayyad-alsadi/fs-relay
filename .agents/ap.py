@@ -86,6 +86,7 @@ def _guard_task_for_verify(task: dict[object, object]) -> None:
     is_readonly_cmd = (
         any(key in task for key in _VERIFY_SKIP_CMD)
         and task.get("changed_when") is False
+        and not task.get("register")
     )
     if is_assert or is_readonly_cmd:
         task["when"] = False
