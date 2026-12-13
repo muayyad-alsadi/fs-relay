@@ -1,18 +1,7 @@
-# .agents/callback_plugins/agent_md.py
-# Markdown stdout callback for AI agents, tuned for minimal tokens.
-#
-#   # t1                      <- every task gets tN; its name is appended if given
-#   Changed 2, ok 1           <- counts per task (loop items / hosts)
-#   # t2 install deps
-#   Changed 0, ok 0, failed 1
-#   > rc 1: non-zero return code     <- details only on errors
-#   > npm ERR! missing script: lint
-#   > warn: Skipped 'src' path ...  <- warnings, always (a no-op looks like ok)
-#   --- before: a.py               <- with --diff: unified diff of changes
-#   # done
-#   Changed 2, ok 1, failed 1
+"""Markdown stdout callback for AI agents, tuned for minimal tokens and high signal."""
 
 import json
+import os
 
 from ansible import context
 from ansible.plugins.callback import CallbackBase
@@ -22,15 +11,27 @@ name: agent_md
 type: stdout
 short_description: Compact markdown output for AI agents
 description:
-  - One heading per task (tN plus its name if set), one count line, details only on errors.
+  - One line per task with counts, target paths, and error details; hides clean plumbing and clean --verify passes.
 '''
 
 TAIL_LINES = 15    # last N lines of stderr/stdout kept per error
 MAX_CHARS = 1500   # hard cap on output kept per error
 LABEL_CHARS = 60   # cap on loop item labels
 DIFF_LINES = 200   # cap on diff lines kept per task
+MAX_TARGETS = 4    # max target paths/labels shown inline per task
 
 KEYS = ('changed', 'ok', 'failed', 'ignored', 'skipped')
+QUIET_ACTIONS = frozenset({
+    'include_role',
+    'ansible.builtin.include_role',
+    'validate_argument_spec',
+    'ansible.builtin.validate_argument_spec',
+    'set_fact',
+    'ansible.builtin.set_fact',
+    'include_tasks',
+    'ansible.builtin.include_tasks',
+})
+NOOP_WARN_ACTIONS = frozenset({'replace', 'ansible.builtin.replace'})
 
 
 class CallbackModule(CallbackBase):
@@ -42,37 +43,85 @@ class CallbackModule(CallbackBase):
         super().__init__()
         self._n = 0
         self._cur = None
+        self._task = None
+        self._targets = []
         self._errs = []
         self._tot = dict.fromkeys(KEYS, 0)
+        self._verify = os.environ.get('AP_FAIL_ON_CHANGE') == '1'
+        self._buf = []
 
     # ---------- output ----------
 
     def _out(self, s):
-        self._display.display(s)
+        if self._verify:
+            self._buf.append(s)
+        else:
+            self._display.display(s)
 
     @staticmethod
     def _line(c):
-        parts = [f"Changed {c['changed']}", f"ok {c['ok']}"]
-        parts += [f'{k} {c[k]}' for k in ('failed', 'ignored', 'skipped') if c[k]]
-        return ', '.join(parts)
+        parts = [f'{k} {c[k]}' for k in KEYS if c[k]]
+        return ', '.join(parts) if parts else 'ok 0'
+
+    @staticmethod
+    def _short_action(task):
+        action = getattr(task, 'action', '') or ''
+        return action.rsplit('.', 1)[-1]
+
+    def _task_title(self, task):
+        name = (getattr(task, 'name', '') or '').strip()
+        return name if name else self._short_action(task)
+
+    def _format_targets(self):
+        if not self._targets:
+            return ''
+        shown = self._targets[:MAX_TARGETS]
+        extra = len(self._targets) - len(shown)
+        tail = f', +{extra}' if extra > 0 else ''
+        return f" [{', '.join(shown)}{tail}]"
+
+    def _is_quiet(self):
+        action = getattr(self._task, 'action', '') or ''
+        return (
+            action in QUIET_ACTIONS
+            and not self._errs
+            and self._cur['changed'] == 0
+            and self._cur['failed'] == 0
+            and self._cur['ignored'] == 0
+        )
 
     def _flush(self):
         if self._cur is None:
             return
-        self._out(self._line(self._cur))
-        for line in self._errs:
-            self._out(line)
         for k in KEYS:
             self._tot[k] += self._cur[k]
-        self._cur, self._errs = None, []
+        if not self._is_quiet():
+            action = getattr(self._task, 'action', '') or ''
+            is_check = bool(context.CLIARGS.get('check'))
+            noop = (
+                ' (no-op)'
+                if (
+                    action in NOOP_WARN_ACTIONS
+                    and not is_check
+                    and self._cur['changed'] == 0
+                    and self._cur['ok'] > 0
+                    and self._cur['failed'] == 0
+                )
+                else ''
+            )
+            title = self._task_title(self._task)
+            targets = self._format_targets()
+            self._out(f"t{self._n} {title}{targets}: {self._line(self._cur)}{noop}")
+            for line in self._errs:
+                self._out(line)
+        self._cur, self._task, self._targets, self._errs = None, None, [], []
 
     # ---------- task boundaries ----------
 
     def _start(self, task):
         self._flush()
         self._n += 1
-        name = (task.name or '').strip()   # empty when the task has no name:
-        self._out(f'# t{self._n}' + (f' {name}' if name else ''))
+        self._task = task
         self._cur = dict.fromkeys(KEYS, 0)
 
     def v2_playbook_on_task_start(self, task, is_conditional):
@@ -86,6 +135,21 @@ class CallbackModule(CallbackBase):
     def _label(self, res):
         s = str(self._get_item_label(res))
         return s if len(s) <= LABEL_CHARS else s[:LABEL_CHARS - 3] + '...'
+
+    def _add_target(self, val):
+        if not val:
+            return
+        s = str(val)
+        if len(s) > LABEL_CHARS:
+            s = s[:LABEL_CHARS - 3] + '...'
+        if s not in self._targets:
+            self._targets.append(s)
+
+    def _record_target_from_task(self, res):
+        args = getattr(self._task, 'args', None) or {}
+        target = res.get('dest') or res.get('path') or args.get('dest') or args.get('path')
+        if target:
+            self._add_target(target)
 
     @staticmethod
     def _host(r):
@@ -114,9 +178,16 @@ class CallbackModule(CallbackBase):
         head.append(first[:200] or 'failed')
         self._errs.append('> ' + ' '.join(head))
         body = [rest] if rest else []
-        for k in ('stderr', 'module_stderr', 'exception', 'stdout', 'module_stdout'):
+        err_stream = ''
+        for k in ('stderr', 'module_stderr', 'exception'):
             v = str(res.get(k) or '').strip()
-            if v and v != '(traceback unavailable)':   # first real source only
+            if v and v != '(traceback unavailable)':
+                err_stream = v
+                body.append(v)
+                break
+        for k in ('stdout', 'module_stdout'):
+            v = str(res.get(k) or '').strip()
+            if v and v != err_stream and v != msg:
                 body.append(v)
                 break
         for chunk in body:
@@ -148,14 +219,16 @@ class CallbackModule(CallbackBase):
         if items is not None:
             item_failed = False
             for x in items:
-                self._warn(x, self._label(x))
+                lbl = self._label(x)
+                self._warn(x, lbl)
                 if x.get('failed'):
                     item_failed = True
-                    self._err(x, kind, host, self._label(x))
+                    self._err(x, kind, host, lbl)
                 elif x.get('skipped') or 'skip_reason' in x:
                     self._cur['skipped'] += 1
                 elif x.get('changed'):
                     self._cur['changed'] += 1
+                    self._add_target(lbl)
                 else:
                     self._cur['ok'] += 1
             if failed and not item_failed:
@@ -168,8 +241,12 @@ class CallbackModule(CallbackBase):
             self._cur['skipped'] += 1
         elif res.get('changed'):
             self._cur['changed'] += 1
+            self._record_target_from_task(res)
         else:
             self._cur['ok'] += 1
+            action = getattr(self._task, 'action', '') or ''
+            if action in NOOP_WARN_ACTIONS:
+                self._record_target_from_task(res)
 
     def _warn(self, res, item=None):
         # a no-op with a warning looks like success: always show it
@@ -244,6 +321,20 @@ class CallbackModule(CallbackBase):
 
     def v2_playbook_on_stats(self, stats):
         self._flush()
+        if self._verify:
+            if self._tot['changed'] == 0 and self._tot['failed'] == 0:
+                self._display.display('verify: ok')
+                return
+            for line in self._buf:
+                self._display.display(line)
+            self._display.display('# summary (check mode)')
+            self._display.display(self._line(self._tot))
+            if self._tot['changed'] > 0:
+                self._display.display(
+                    f"> verify failed: --check still changed {self._tot['changed']} task(s)"
+                )
+                raise SystemExit(2)
+            return
         check = ' (check mode)' if context.CLIARGS.get('check') else ''
-        self._out(f'# done{check}')
-        self._out(self._line(self._tot))
+        self._display.display(f'# summary{check}')
+        self._display.display(self._line(self._tot))
