@@ -29,65 +29,69 @@ func TestDarwinRawReadWrite(t *testing.T) {
 	body := []byte("hello raw")
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
-	t.Run("write", func(t *testing.T) { testDarwinRawWrites(t, tr, file, body, canceled) })
-	t.Run("read", func(t *testing.T) { testDarwinRawReads(t, tr, file, body, canceled) })
-}
 
-func testDarwinRawWrites(t *testing.T, tr *Tree, file wire.Result, body []byte, canceled context.Context) {
-	t.Helper()
 	tests := []struct {
 		name    string
-		ctx     context.Context
-		fh      uint64
+		run     func() error
 		wantErr error
 		anyErr  bool
 	}{
-		{"valid handle", context.Background(), file.Fh, nil, false},
-		{"invalid handle", context.Background(), 99, nil, true},
-		{"canceled context", canceled, file.Fh, context.Canceled, true},
+		{"write/valid handle", func() error {
+			n, err := tr.WriteAt(context.Background(), "demo", file.Fh, 2, body)
+			if err == nil && n != len(body) {
+				t.Fatalf("write %d, want %d", n, len(body))
+			}
+			return err
+		}, nil, false},
+		{"write/invalid handle", func() error {
+			_, err := tr.WriteAt(context.Background(), "demo", 99, 2, body)
+			return err
+		}, nil, true},
+		{"write/canceled context", func() error {
+			_, err := tr.WriteAt(canceled, "demo", file.Fh, 2, body)
+			return err
+		}, context.Canceled, true},
+		{"read/by inode", func() error {
+			return checkDarwinRead(t, tr, context.Background(), file.Attr.Ino, 0, body)
+		}, nil, false},
+		{"read/by handle only", func() error {
+			return checkDarwinRead(t, tr, context.Background(), 0, file.Fh, body)
+		}, nil, false},
+		{"read/invalid handle", func() error {
+			_, err := tr.ReadAt(context.Background(), "demo", 0, 99, 2, make([]byte, 64))
+			return err
+		}, nil, true},
+		{"read/invalid inode", func() error {
+			_, err := tr.ReadAt(context.Background(), "demo", 9999, 0, 2, make([]byte, 64))
+			return err
+		}, nil, true},
+		{"read/canceled context", func() error {
+			_, err := tr.ReadAt(canceled, "demo", file.Attr.Ino, 0, 2, make([]byte, 64))
+			return err
+		}, context.Canceled, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			n, err := tr.WriteAt(tt.ctx, "demo", tt.fh, 2, body)
+			err := tt.run()
 			if tt.anyErr {
-				checkRawErr(t, "write", err, tt.wantErr)
+				checkRawErr(t, tt.name, err, tt.wantErr)
 				return
 			}
-			if err != nil || n != len(body) {
-				t.Fatalf("write %d %v", n, err)
+			if err != nil {
+				t.Fatalf("%s: %v", tt.name, err)
 			}
 		})
 	}
 }
 
-func testDarwinRawReads(t *testing.T, tr *Tree, file wire.Result, body []byte, canceled context.Context) {
+func checkDarwinRead(t *testing.T, tr *Tree, ctx context.Context, ino, fh uint64, want []byte) error {
 	t.Helper()
-	tests := []struct {
-		name    string
-		ctx     context.Context
-		ino, fh uint64
-		wantErr error
-		anyErr  bool
-	}{
-		{"by inode", context.Background(), file.Attr.Ino, 0, nil, false},
-		{"by handle only", context.Background(), 0, file.Fh, nil, false},
-		{"invalid handle", context.Background(), 0, 99, nil, true},
-		{"invalid inode", context.Background(), 9999, 0, nil, true},
-		{"canceled context", canceled, file.Attr.Ino, 0, context.Canceled, true},
+	got := make([]byte, 64)
+	m, err := tr.ReadAt(ctx, "demo", ino, fh, 2, got)
+	if err == nil && !bytes.Equal(got[:m], want) {
+		t.Fatalf("read %q, want %q", got[:m], want)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := make([]byte, 64)
-			m, err := tr.ReadAt(tt.ctx, "demo", tt.ino, tt.fh, 2, got)
-			if tt.anyErr {
-				checkRawErr(t, "read", err, tt.wantErr)
-				return
-			}
-			if err != nil || !bytes.Equal(got[:m], body) {
-				t.Fatalf("read %q %v", got[:m], err)
-			}
-		})
-	}
+	return err
 }
 
 func TestDarwinSetattrFHAfterRename(t *testing.T) {

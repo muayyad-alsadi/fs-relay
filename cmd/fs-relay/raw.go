@@ -81,7 +81,8 @@ func serveRaw(h *hub, tree *local.Tree, set *rawSet, min, max int, w http.Respon
 	defer pipe.Close()
 	set.add(conn)
 	defer set.remove(conn)
-	rawLoop(h, tree, ns, conn, rc, pipe, max)
+	s := rawSession{h: h, tree: tree, ns: ns, conn: conn, rc: rc, buf: pipe, max: max}
+	s.loop()
 }
 
 func hijackRaw(w http.ResponseWriter, min, max int) (net.Conn, syscall.RawConn, bool) {
@@ -121,28 +122,38 @@ func hijackRaw(w http.ResponseWriter, min, max int) (net.Conn, syscall.RawConn, 
 	return conn, rc, true
 }
 
-func rawLoop(h *hub, tree *local.Tree, ns string, conn net.Conn, rc syscall.RawConn, pipe *rawBuf, max int) {
+type rawSession struct {
+	h    *hub
+	tree *local.Tree
+	ns   string
+	conn net.Conn
+	rc   syscall.RawConn
+	buf  *rawBuf
+	max  int
+}
+
+func (s *rawSession) loop() {
 	hdr := make([]byte, wire.RawReqLen)
 	for {
-		if _, err := io.ReadFull(conn, hdr); err != nil {
+		if _, err := io.ReadFull(s.conn, hdr); err != nil {
 			return
 		}
 		req, err := wire.ParseRawRequest(hdr)
-		if err != nil || int(req.Length) > max {
+		if err != nil || int(req.Length) > s.max {
 			return
 		}
-		if rawOne(h, tree, ns, rc, pipe, req) != nil {
+		if s.one(req) != nil {
 			return
 		}
 	}
 }
 
-func rawOne(h *hub, tree *local.Tree, ns string, rc syscall.RawConn, pipe *rawBuf, req wire.RawRequest) error {
+func (s *rawSession) one(req wire.RawRequest) error {
 	switch req.Op {
 	case wire.RawRead:
-		return rawRead(tree, ns, rc, pipe, req)
+		return s.read(req)
 	case wire.RawWrite:
-		return rawWrite(h, tree, ns, rc, pipe, req)
+		return s.write(req)
 	default:
 		return wire.ErrParams
 	}

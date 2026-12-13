@@ -45,6 +45,17 @@ func TestSpliceRoundTrip(t *testing.T) {
 	if errnoOf(t, err) != syscall.EBADF {
 		t.Fatalf("fh %v", err)
 	}
+	checkPipeReset(t, pipe)
+	if _, err := tr.BlockSize(); err != nil {
+		t.Fatal(err)
+	}
+	if PipeCapacity(1<<20) < 64<<10 {
+		t.Fatal("pipe capacity")
+	}
+}
+
+func checkPipeReset(t *testing.T, pipe *Pipe) {
+	t.Helper()
 	if _, err := unix.Write(pipe.WriteFd(), []byte("abc")); err != nil {
 		t.Fatal(err)
 	}
@@ -57,12 +68,6 @@ func TestSpliceRoundTrip(t *testing.T) {
 	c, err := unix.Read(pipe.ReadFd(), make([]byte, 8))
 	if c > 0 || !errors.Is(err, syscall.EAGAIN) {
 		t.Fatalf("after reset %d %v", c, err)
-	}
-	if _, err := tr.BlockSize(); err != nil {
-		t.Fatal(err)
-	}
-	if PipeCapacity(1<<20) < 64<<10 {
-		t.Fatal("pipe capacity")
 	}
 }
 
@@ -87,7 +92,7 @@ func TestSpliceMovePipeCapacity(t *testing.T) {
 	}
 }
 
-func moveN(t *testing.T, pipe *Pipe, n int) error {
+func nonblockSocketpair(t *testing.T) [2]int {
 	t.Helper()
 	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
@@ -98,6 +103,12 @@ func moveN(t *testing.T, pipe *Pipe, n int) error {
 			t.Fatal(err)
 		}
 	}
+	return fds
+}
+
+func moveN(t *testing.T, pipe *Pipe, n int) error {
+	t.Helper()
+	fds := nonblockSocketpair(t)
 	defer unix.Close(fds[0])
 	defer unix.Close(fds[1])
 	go writeAll(fds[0], bytes.Repeat([]byte("z"), n))
@@ -131,15 +142,7 @@ func writeAll(fd int, body []byte) {
 }
 
 func TestSpliceMoveWaits(t *testing.T) {
-	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, fd := range fds {
-		if err := unix.SetNonblock(fd, true); err != nil {
-			t.Fatal(err)
-		}
-	}
+	fds := nonblockSocketpair(t)
 	pipe, err := NewPipe(1 << 20)
 	if err != nil {
 		t.Fatal(err)
@@ -149,17 +152,7 @@ func TestSpliceMoveWaits(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		off := 0
-		for off < len(body) {
-			n, err := unix.Write(fds[0], body[off:])
-			if err != nil {
-				if errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EINTR) {
-					continue
-				}
-				return
-			}
-			off += n
-		}
+		writeAll(fds[0], body)
 		unix.Close(fds[0])
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -170,8 +163,7 @@ func TestSpliceMoveWaits(t *testing.T) {
 	<-done
 	unix.Close(fds[1])
 	got := make([]byte, len(body))
-	n := 0
-	for n < len(got) {
+	for n := 0; n < len(got); {
 		c, err := unix.Read(pipe.ReadFd(), got[n:])
 		if err != nil {
 			t.Fatal(err)

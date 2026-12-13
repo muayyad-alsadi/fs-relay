@@ -4,9 +4,7 @@ import (
 	"context"
 	"io"
 	"net"
-	"syscall"
 
-	"fs-relay/internal/local"
 	"fs-relay/internal/wire"
 )
 
@@ -36,31 +34,31 @@ func (*rawBuf) Reset() error { return nil }
 // Close is a no-op: the buffer is memory.
 func (*rawBuf) Close() error { return nil }
 
-// rawRead reads into the buffer behind the reply header, then sends the
+// read reads into the buffer behind the reply header, then sends the
 // header and the data in one send.
-func rawRead(tree *local.Tree, ns string, rc syscall.RawConn, buf *rawBuf, req wire.RawRequest) error {
-	data := buf.b[wire.RawRepLen : wire.RawRepLen+int(req.Length)]
-	n, err := tree.ReadAt(context.Background(), ns, req.Inode, req.Fh, req.Offset, data)
+func (s *rawSession) read(req wire.RawRequest) error {
+	data := s.buf.b[wire.RawRepLen : wire.RawRepLen+int(req.Length)]
+	n, err := s.tree.ReadAt(context.Background(), s.ns, req.Inode, req.Fh, req.Offset, data)
 	if err != nil {
-		return rawStatus(rc, err)
+		return rawStatus(s.rc, err)
 	}
-	if err := wire.PutRawReply(buf.b[:wire.RawRepLen], wire.RawReply{Length: uint32(n)}); err != nil {
+	if err := wire.PutRawReply(s.buf.b[:wire.RawRepLen], wire.RawReply{Length: uint32(n)}); err != nil {
 		return err
 	}
-	return sendAll(rc, buf.b[:wire.RawRepLen+n], 0)
+	return sendAll(s.rc, s.buf.b[:wire.RawRepLen+n], 0)
 }
 
-// rawWrite reads the data from the socket into the buffer, then writes it
+// write reads the data from the socket into the buffer, then writes it
 // to the file.
-func rawWrite(h *hub, tree *local.Tree, ns string, rc syscall.RawConn, buf *rawBuf, req wire.RawRequest) error {
-	data := buf.b[:req.Length]
-	if _, err := io.ReadFull(buf.conn, data); err != nil {
+func (s *rawSession) write(req wire.RawRequest) error {
+	data := s.buf.b[:req.Length]
+	if _, err := io.ReadFull(s.buf.conn, data); err != nil {
 		return err
 	}
-	n, err := tree.WriteAt(context.Background(), ns, req.Fh, req.Offset, data)
-	publishCall(h, tree, ns, wire.Write, wire.Params{Namespace: ns, Fh: req.Fh}, err)
+	n, err := s.tree.WriteAt(context.Background(), s.ns, req.Fh, req.Offset, data)
+	publishCall(s.h, s.tree, s.ns, wire.Write, wire.Params{Namespace: s.ns, Fh: req.Fh}, err)
 	if err != nil {
-		return rawStatus(rc, err)
+		return rawStatus(s.rc, err)
 	}
-	return rawReply(rc, 0, n, false)
+	return rawReply(s.rc, 0, n, false)
 }

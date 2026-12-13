@@ -27,32 +27,32 @@ func rawBufCap(want int) int {
 	return local.PipeCapacity(want)
 }
 
-func rawRead(tree *local.Tree, ns string, rc syscall.RawConn, pipe *rawBuf, req wire.RawRequest) error {
-	n, err := tree.SpliceRead(context.Background(), ns, req.Inode, req.Fh, req.Offset, int(req.Length), pipe)
+func (s *rawSession) read(req wire.RawRequest) error {
+	n, err := s.tree.SpliceRead(context.Background(), s.ns, req.Inode, req.Fh, req.Offset, int(req.Length), s.buf)
 	if err != nil {
-		_ = pipe.Reset()
-		return rawStatus(rc, err)
+		_ = s.buf.Reset()
+		return rawStatus(s.rc, err)
 	}
-	if err := rawReply(rc, 0, n, n > 0); err != nil {
+	if err := rawReply(s.rc, 0, n, n > 0); err != nil {
 		return err
 	}
 	if n == 0 {
 		return nil
 	}
-	return spliceOut(rc, pipe.ReadFd(), n)
+	return spliceOut(s.rc, s.buf.ReadFd(), n)
 }
 
-func rawWrite(h *hub, tree *local.Tree, ns string, rc syscall.RawConn, pipe *rawBuf, req wire.RawRequest) error {
-	if err := spliceIn(rc, pipe.WriteFd(), int(req.Length)); err != nil {
+func (s *rawSession) write(req wire.RawRequest) error {
+	if err := spliceIn(s.rc, s.buf.WriteFd(), int(req.Length)); err != nil {
 		return err
 	}
-	n, err := tree.SpliceWrite(context.Background(), ns, req.Fh, req.Offset, pipe, int(req.Length))
-	publishCall(h, tree, ns, wire.Write, wire.Params{Namespace: ns, Fh: req.Fh}, err)
+	n, err := s.tree.SpliceWrite(context.Background(), s.ns, req.Fh, req.Offset, s.buf, int(req.Length))
+	publishCall(s.h, s.tree, s.ns, wire.Write, wire.Params{Namespace: s.ns, Fh: req.Fh}, err)
 	if err != nil {
-		_ = pipe.Reset()
-		return rawStatus(rc, err)
+		_ = s.buf.Reset()
+		return rawStatus(s.rc, err)
 	}
-	return rawReply(rc, 0, n, false)
+	return rawReply(s.rc, 0, n, false)
 }
 
 func spliceIn(rc syscall.RawConn, wfd, n int) error {

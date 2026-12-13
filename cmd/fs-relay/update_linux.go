@@ -40,12 +40,9 @@ func extractTarGzBinaries(tarGz []byte) (map[string][]byte, error) {
 		if base != "fs-relay" && base != "fs-relay-bind" {
 			continue
 		}
-		if (hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA) || hdr.Size <= 0 || hdr.Size > maxReleaseAssetBytes {
-			return nil, fmt.Errorf("update archive: invalid %s entry", base)
-		}
-		b := make([]byte, hdr.Size)
-		if _, err := io.ReadFull(tr, b); err != nil {
-			return nil, fmt.Errorf("update archive %s: %w", base, err)
+		b, err := readTarBinary(tr, hdr, base)
+		if err != nil {
+			return nil, err
 		}
 		bins[base] = b
 	}
@@ -53,4 +50,15 @@ func extractTarGzBinaries(tarGz []byte) (map[string][]byte, error) {
 		return nil, errors.New("update archive: missing fs-relay binary")
 	}
 	return bins, nil
+}
+
+func readTarBinary(tr *tar.Reader, hdr *tar.Header, base string) ([]byte, error) {
+	if (hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA) || hdr.Size <= 0 || hdr.Size > maxReleaseAssetBytes {
+		return nil, fmt.Errorf("update archive: invalid %s entry", base)
+	}
+	b := make([]byte, hdr.Size)
+	if _, err := io.ReadFull(tr, b); err != nil {
+		return nil, fmt.Errorf("update archive %s: %w", base, err)
+	}
+	return b, nil
 }
