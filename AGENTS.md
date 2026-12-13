@@ -28,33 +28,53 @@ RFC 2119 and RFC 8174. When you depart from a SHOULD, say so and why in the PR.
     blocked, with the reason. A search that reads a pipe
     (`cmd | grep x`) passes. All configs call one script,
     `.agents/hooks/ripwire-first.py`; change the rule only there.
-- Agents SHOULD act (new files, edits, refactors, deletes, downloads) by
-  batching tasks into one `.agents/ap.py --verify <<'YML'` call. When you
-  act in another way, say why in your report. See
+- Agents MUST make all file creates, edits, refactors, and deletes
+  through `.agents/ap.py <<'YML'`. Do not fall back to native file-edit
+  or `rm` tools unless `ap.py` itself fails to run; if you depart, quote
+  the error in your report. See
   [docs/agents/ansible.md](docs/agents/ansible.md) for details and `just
   roles` for available roles.
-  - **One round trip:** put all related edits, deletes, validations, and
-    assertions in one batch. `--verify` applies once and reruns `--check`
-    in the same process (fails if `--check` still changes anything).
+  - **One round trip:** put all related edits, deletes, and validations in
+    one batch.
   - **Safe deletes:** MUST use `file: {path: P, state: absent}`, never
     `rm -rf`.
-  - **Literal Go edits:** prefer `text_replace` (`old_text`/`new_text` with
-    `!unsafe` for short edits; `old`/`new` files + `--cleanup "$d"` for
-    large blocks). It handles Go `{ }`, tabs, and backticks byte for byte,
-    fails loudly on 0 or 2+ matches, and is idempotent.
+  - **Literal Go edits (fast, in-process):** use the `- text_replace:`
+    action directly (`old_text`/`new_text` with `!unsafe` for short,
+    unindented edits; `new_text: ""` deletes a block; `old`/`new` files +
+    `--cleanup "$d"` for large or indented multi-line blocks). Note that
+    YAML `!unsafe |2` strips 2 spaces past the parent key, so add leading
+    code spaces on top of that—or use `old`/`new` files instead of
+    counting spaces. `text_replace` runs in-process (~0.8 s), fails loudly
+    on 0 or 2+ matches (printing an indent-shift hint when only spaces
+    differ), and supports `validate: 'gofmt -e %s'` before atomic write.
   - **Go refactors:** use `go_move` (move decls between files),
     `go_refactor` (`rename`, `extract`, `extract_method`, `extract_var` /
     `extract_const` via `lines`+`expr`, `inline`,
     `remove_unused_param`, `invert_if`, `fill_struct`, `fill_switch`,
     `imports`, `modernize`, `fix_all`), and `go_restructure` (`gofmt -r`
     or `rsc.io/rf` `script`).
-  - **Validate & assert:** use `validate:` (`gofmt -e %s`,
-    `python3 -m json.tool %s`, or `xmllint --noout %s`) where supported.
-    End each batch with an `assert` (`when: not ansible_check_mode`)
-    checking what changed and what was skipped.
+  - **Validate vs `--verify`:** always pass `validate: 'gofmt -e %s'` on
+    `.go` `copy` and `text_replace` tasks (catches syntax errors before
+    `just test`). Pass `--verify` when a batch includes `lineinfile`,
+    `blockinfile`, `replace`, or AST refactors (`go_move`, `go_refactor`,
+    `go_restructure`); plain `.agents/ap.py <<'YML'` is enough for pure
+    `copy`/`text_replace`/`file` batches.
 
 ```bash
-# Daily Go batch: create, edit, refactor, delete, and assert in one round trip
+# Fast literal Go edit + delete (in-process text_replace + gofmt validation)
+.agents/ap.py <<'YML'
+- text_replace:
+    validate: 'gofmt -e %s'
+    edits:
+      - path: cmd/fs-relay/main.go
+        old_text: !unsafe "\treturn err\n"
+        new_text: !unsafe "\treturn fmt.Errorf(\"open: %w\", err)\n"
+      - path: README.md
+        old_text: !unsafe "## Draft\n"
+        new_text: ""
+YML
+
+# Stateful batch (lineinfile, blockinfile, refactors): use --verify
 .agents/ap.py --verify <<'YML'
 - copy:
     dest: internal/local/notes.go
@@ -65,8 +85,8 @@ RFC 2119 and RFC 8174. When you depart from a SHOULD, say so and why in the PR.
 
       const defaultPort = 8080
   register: created
-- include_role: {name: text_replace}
-  vars:
+- text_replace:
+    validate: 'gofmt -e %s'
     edits:
       - path: cmd/fs-relay/main.go
         old_text: !unsafe "\treturn err\n"

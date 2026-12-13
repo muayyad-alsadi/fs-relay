@@ -52,6 +52,32 @@
       failed_when: false
     - command: cmp {{ tmp.path }}/b.md {{ tmp.path }}/want.b.md
       changed_when: false
+    - name: direct text_replace action supports delete (!unsafe "") and gofmt validate
+      text_replace:
+        validate: 'gofmt -e %s'
+        edits:
+          - path: '{{ tmp.path }}/inline.go'
+            old_text: !unsafe "const v = 2\n"
+            new_text: !unsafe ""
+      register: del_run
+    - name: failed gofmt validate rolls back without touching file
+      text_replace:
+        validate: 'gofmt -e %s'
+        edits:
+          - path: '{{ tmp.path }}/inline.go'
+            old_text: !unsafe "package p\n"
+            new_text: !unsafe "package (\n"
+      register: bad_val
+      failed_when: false
+    - name: shifted indentation prints shift hint
+      copy: {dest: '{{ tmp.path }}/indent.txt', content: "def g():\n    return 1\n"}
+    - text_replace:
+        edits:
+          - path: '{{ tmp.path }}/indent.txt'
+            old_text: !unsafe "      return 1\n"
+            new_text: !unsafe "    return 2\n"
+      register: shifted
+      failed_when: false
     - include_tasks: .agents/roles/text_replace/tests/edges.yml
     - assert:
         that:
@@ -59,6 +85,11 @@
           - bad.results[0].rc != 0 and 'there 2 times' in bad.results[0].stderr
           - bad.results[1].rc != 0 and 'there 0 times' in bad.results[1].stderr
           - lookup('file', tmp.path ~ '/d.txt') == 'x\nx'
-        fail_msg: "{{ chk.stdout }} / {{ bad.results | map(attribute='stderr') | list }}"
+          - del_run.changed
+          - "'const v = 2' not in lookup('file', tmp.path ~ '/inline.go')"
+          - "'validate failed' in bad_val.msg"
+          - "'package p' in lookup('file', tmp.path ~ '/inline.go')"
+          - "'shifted by -2 spaces' in shifted.msg"
+        fail_msg: "{{ chk.stdout }} / {{ bad_val.msg | default('') }} / {{ shifted.msg | default('') }}"
   always:
     - file: {path: '{{ tmp.path }}', state: absent}

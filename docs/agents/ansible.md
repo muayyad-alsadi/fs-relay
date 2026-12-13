@@ -1,25 +1,29 @@
 # `ap`: act with Ansible tasks
 
-**Batch all related edits, Go refactors, deletes, and checks into one
-`.agents/ap.py --verify <<'YML'` call.** Use `text_replace` for literal
-edits, `go_move` / `go_refactor` / `go_restructure` for Go refactors,
-and end with an `assert`.
+**Make all file creates, edits, Go refactors, and deletes through
+`.agents/ap.py <<'YML'`.** Use `- text_replace:` (in-process, ~0.8 s) for
+literal edits and `go_move` / `go_refactor` / `go_restructure` for Go
+refactors.
 
 See [AGENTS.md](../../AGENTS.md) for the repo rules.
 
-## Run and verify in one call
+## Run, validate, and verify
 
-- **One round trip:** `.agents/ap.py --verify <<'YML'` runs tasks on
-  `localhost` from `$PWD`, then reruns `--check` in the same process
-  (fails with exit 2 if `--check` still changes anything).
+- **Plain run vs `--verify`:** use `.agents/ap.py <<'YML'` for pure
+  `copy`, `text_replace`, and `file` batches (atomic `count == 1` +
+  `validate:` already guards them). Use `.agents/ap.py --verify <<'YML'`
+  when a batch includes `lineinfile`, `blockinfile`, `replace`, or AST
+  refactors (`--verify` reruns `--check` in the same process and fails
+  with exit 2 if anything still changes).
 - **Quote the tag:** always use `<<'YML'` so the shell does not expand
   `$` or backticks.
 - **Flags:** `--check --diff` (preview), `-e k=v` (vars), `--cleanup "$d"`
   (deletes temp dir `$d` when done), or `.agents/ap.py site.yml`.
 - **Safe deletes:** use `file: {path: P, state: absent}`, never `rm -rf`.
-- **Validate and assert:** add `validate:` (`gofmt -e %s`,
-  `python3 -m json.tool %s`, or `xmllint --noout %s`). End with `assert`
-  (`when: not ansible_check_mode`) checking what changed and what skipped.
+- **Always validate Go files:** pass `validate: 'gofmt -e %s'` on `.go`
+  `copy` and `text_replace` tasks (and `python3 -m json.tool %s` /
+  `xmllint --noout %s` for JSON/XML). Failed validation rolls back
+  before touching the target file.
 
 <!-- BEGIN ap: roles -->
 ## Reuse with roles
@@ -31,31 +35,39 @@ Propose a new role when a job repeats, or when it needs care, as `go_move` does 
 - `go_move`: Move one Go function or method to another Go file. Vars: `go_dest`, `go_func`, `go_src`.
 - `go_refactor`: Refactor Go code across the module with gopls and go fix. Vars: `expr`?, `lines`?, `op`, `path`, `root`?, `symbol`?, `to`?.
 - `go_restructure`: Rewrite Go code patterns with gofmt -r or rsc.io/rf. Vars: `goal`?, `paths`?, `pattern`?, `root`?, `script`?.
-- `text_replace`: Replace literal text byte for byte (inline or from files); fails on 0 or 2+ matches. Vars: `edits`.
+- `text_replace`: Replace literal text byte for byte (inline or from files); fails on 0 or 2+ matches. Vars: `edits`, `validate`?.
 <!-- END ap: roles -->
 
 ## Recipes
 
 ### 1. Literal Go edits (`text_replace`)
 
-Prefer `text_replace` over Ansible's `replace`. It runs all edits in one
-atomic batch, handles Go `{ }`, tabs, and backticks byte for byte, and reports
-`Changed 0` when the new text is already present (add an `assert` if the new
-text could already appear elsewhere; otherwise it fails on 0 or 2+ matches of
-the old text).
+Use the direct `- text_replace:` action (in-process; skips role and
+subprocess overhead). It runs all edits in one atomic batch, handles Go
+`{ }`, tabs, and backticks byte for byte, validates modified files before
+replacing them when `validate:` is set, and reports `Changed 0` when the
+new text is already present (otherwise failing loudly on 0 or 2+ matches).
 
-- **Short edits:** pass inline `old_text` and `new_text` with `!unsafe`.
-- **Large blocks:** cut old text into `$d/1.old`, write new text to
-  `$d/1.new`, pass `old` and `new`, and add `--cleanup "$d"`.
+- **Short, unindented edits:** pass inline `old_text` and `new_text` with
+  `!unsafe`. To delete a block, set `new_text: ""` (or `new_text: !unsafe ""`).
+- **Large or indented multi-line blocks:** write exact bytes to `$d/1.old`
+  and `$d/1.new`, pass `old` and `new`, and add `--cleanup "$d"`. YAML
+  `!unsafe |2` strips 2 spaces past the parent key (`old_text:`), so
+  leading code spaces must be added on top of that (`key_col + 2 +
+  code_indent`). On a 0-match failure, `text_replace` prints an
+  indent-shift hint when shifting spaces yields a unique match.
 
 ```bash
-.agents/ap.py --verify <<'YML'
-- include_role: {name: text_replace}
-  vars:
+.agents/ap.py <<'YML'
+- text_replace:
+    validate: 'gofmt -e %s'
     edits:
       - path: cmd/fs-relay/main.go
         old_text: !unsafe "\treturn err\n"
         new_text: !unsafe "\treturn fmt.Errorf(\"open: %w\", err)\n"
+      - path: cmd/fs-relay/main.go
+        old_text: !unsafe "\t// old note\n"
+        new_text: ""
 YML
 ```
 
