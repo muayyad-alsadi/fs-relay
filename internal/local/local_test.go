@@ -541,3 +541,83 @@ func TestTreeLockRejectsSymlinkAndProtectsLockFile(t *testing.T) {
 		t.Fatal("second.Lock succeeded after attempted symlink unlink")
 	}
 }
+
+func seedOpenReadOnlyFixture(t *testing.T) *Tree {
+	t.Helper()
+	tr, root := newTree(t)
+	nsDir := filepath.Join(root, "demo")
+	outside := filepath.Join(root, "secret.txt")
+	sub := filepath.Join(nsDir, "sub")
+	for _, fn := range []func() error{
+		func() error { return os.WriteFile(outside, []byte("secret"), 0o600) },
+		func() error { return os.Mkdir(sub, 0o755) },
+		func() error { return os.WriteFile(filepath.Join(sub, "data.bin"), []byte("hello-parquet"), 0o644) },
+		func() error { return os.Symlink("sub/data.bin", filepath.Join(nsDir, "inside-link")) },
+		func() error { return os.Symlink("../secret.txt", filepath.Join(nsDir, "escape-rel")) },
+		func() error { return os.Symlink(outside, filepath.Join(nsDir, "escape-abs")) },
+		func() error { return syscall.Mkfifo(filepath.Join(nsDir, "pipe"), 0o600) },
+	} {
+		if err := fn(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return tr
+}
+
+func TestOpenReadOnlyValid(t *testing.T) {
+	tr := seedOpenReadOnlyFixture(t)
+	for _, tc := range []struct {
+		name string
+		rel  string
+	}{
+		{name: "nested regular file", rel: "sub/data.bin"},
+		{name: "in-namespace relative symlink", rel: "inside-link"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, info, err := tr.OpenReadOnly("demo", tc.rel)
+			if err != nil {
+				t.Fatalf("OpenReadOnly(%q): %v", tc.rel, err)
+			}
+			defer f.Close()
+			var buf [32]byte
+			n, err := f.Read(buf[:])
+			if err != nil || info.Size() != int64(len("hello-parquet")) || string(buf[:n]) != "hello-parquet" {
+				t.Fatalf("size=%d data=%q err=%v", info.Size(), buf[:n], err)
+			}
+		})
+	}
+}
+
+func TestOpenReadOnlyErrors(t *testing.T) {
+	tr := seedOpenReadOnlyFixture(t)
+	for _, tc := range []struct {
+		name string
+		ns   string
+		rel  string
+		want error
+	}{
+		{name: "missing namespace", ns: "nope", rel: "sub/data.bin", want: os.ErrNotExist},
+		{name: "bad namespace", ns: "../demo", rel: "sub/data.bin", want: wire.ErrParams},
+		{name: "empty path", ns: "demo", rel: "", want: syscall.EINVAL},
+		{name: "dot path", ns: "demo", rel: ".", want: syscall.EINVAL},
+		{name: "relative traversal", ns: "demo", rel: "../secret.txt", want: syscall.EINVAL},
+		{name: "nested traversal", ns: "demo", rel: "sub/../../secret.txt", want: syscall.EINVAL},
+		{name: "absolute path", ns: "demo", rel: "/etc/passwd", want: syscall.EINVAL},
+		{name: "symlink escape relative", ns: "demo", rel: "escape-rel", want: syscall.EINVAL},
+		{name: "symlink escape absolute", ns: "demo", rel: "escape-abs", want: syscall.EINVAL},
+		{name: "directory target", ns: "demo", rel: "sub", want: syscall.EISDIR},
+		{name: "fifo non-regular", ns: "demo", rel: "pipe", want: syscall.EINVAL},
+		{name: "missing file", ns: "demo", rel: "missing.parquet", want: os.ErrNotExist},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, _, err := tr.OpenReadOnly(tc.ns, tc.rel)
+			if f != nil {
+				_ = f.Close()
+				t.Fatalf("expected nil file for %q", tc.rel)
+			}
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("OpenReadOnly(%q, %q) = %v, want %v", tc.ns, tc.rel, err, tc.want)
+			}
+		})
+	}
+}

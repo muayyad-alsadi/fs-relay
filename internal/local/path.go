@@ -1,6 +1,7 @@
 package local
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -142,4 +143,62 @@ func child(t *Tree, ns string, parent uint64, name string) (rel, abs string, err
 func childKey(t *Tree, ns string, parent uint64, name string) (rel, abs string, err error) {
 	rel, abs, err = child(t, ns, parent, name)
 	return storedRel(rel, abs), abs, err
+}
+
+// OpenReadOnly opens a regular file inside namespace ns at relative slash-path
+// rel for read-only streaming, refusing directories, non-regular files, and
+// escapes outside data/<ns>.
+func (t *Tree) OpenReadOnly(ns, rel string) (*os.File, os.FileInfo, error) {
+	if err := t.CheckNamespace(ns); err != nil {
+		return nil, nil, err
+	}
+	dir := filepath.Join(t.root, ns)
+	if rel == "" || rel == "." || strings.ContainsRune(rel, 0) {
+		return nil, nil, syscall.EINVAL
+	}
+	if _, err := under(dir, rel); err != nil {
+		return nil, nil, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer root.Close()
+	f, err := root.OpenFile(filepath.FromSlash(rel), os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, nil, mapRootOpenErr(err)
+	}
+	info, err := statRegular(f)
+	if err != nil {
+		_ = f.Close()
+		return nil, nil, err
+	}
+	return f, info, nil
+}
+
+func statRegular(f *os.File) (os.FileInfo, error) {
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if info.IsDir() {
+		return nil, syscall.EISDIR
+	}
+	if !info.Mode().IsRegular() {
+		return nil, syscall.EINVAL
+	}
+	return info, nil
+}
+
+func mapRootOpenErr(err error) error {
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return err
+	case errors.Is(err, os.ErrPermission):
+		return err
+	case errors.Is(err, syscall.EISDIR), errors.Is(err, syscall.ENOTDIR), errors.Is(err, syscall.ELOOP):
+		return err
+	default:
+		return syscall.EINVAL
+	}
 }

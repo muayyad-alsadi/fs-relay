@@ -96,6 +96,15 @@ install -d -m 700 ~/.config/fs-relay
 ./fs-relay-bind -token-file ~/.config/fs-relay/token /mnt/fs-relay
 ```
 
+### Querying files directly with DuckDB
+
+Any regular file inside a namespace can also be read over HTTP with byte ranges and your shared token, without mounting the share:
+
+```sql
+CREATE SECRET s1 (TYPE HTTP, BEARER_TOKEN 'local-demo');
+SELECT max(column_a) FROM 'http://127.0.0.1:8080/http/demo/file.parquet';
+```
+
 ### Flags and subcommands
 
 | Binary | Flag / Subcommand | Default | Purpose |
