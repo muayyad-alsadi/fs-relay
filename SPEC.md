@@ -169,7 +169,7 @@ flowchart TD
 `GET /http/<namespace>/<path...>` (and `HEAD` on the same route) serves regular files inside `data/<namespace>/` over plain HTTP with Bearer token authentication (`Authorization: Bearer <token>`). Methods other than `GET` and `HEAD` return HTTP 405.
 
 - Confinement: `internal/local` validates the namespace, rejects empty or climbing paths, opens the file through an OS root handle (`os.OpenRoot`) with `O_NONBLOCK`, and requires a regular file. Relative symlinks inside `data/<namespace>/` are followed; symlinks or paths that escape the namespace, or non-regular files such as FIFOs, return HTTP 400. A directory target, missing file, or missing namespace returns HTTP 404. Permission errors return HTTP 403.
-- Headers and streaming: responses set a strong `ETag` from file size and modification time, `Cache-Control: private, no-cache`, and `Content-Type` (falling back to `application/octet-stream` when the extension is unknown so `.parquet` skips 512-byte content sniffing). `http.ServeContent` handles `Accept-Ranges: bytes`, single and multi-range `206 Partial Content`, `416 Range Not Satisfiable`, `If-None-Match` (`304`), and `If-Range` on the unwrapped response writer (`sendfile(2)` on Linux).
+- Headers and streaming: responses set a strong `ETag` from device, inode, size, modification time, and status-change time (`ctime`), `Cache-Control: private, no-cache`, and `Content-Type` (falling back to `application/octet-stream` when the extension is unknown so `.parquet` skips 512-byte content sniffing). `http.ServeContent` handles `Accept-Ranges: bytes`, single and multi-range `206 Partial Content`, `416 Range Not Satisfiable`, `If-None-Match` (`304`), and `If-Range` on the unwrapped response writer (`sendfile(2)` on Linux).
 
 ## Envelope
 

@@ -11,7 +11,7 @@ branch from `main`. Batch file edits with `.agents/ap.py --verify`.
   - Requirements:
     1. Add `func (t *Tree) OpenReadOnly(ns, rel string) (*os.File, os.FileInfo, error)`.
     2. Validate `ns` with `t.CheckNamespace(ns)`; reject empty `rel`, absolute paths, or `..` via `under` guard with `syscall.EINVAL`.
-    3. Open namespace root via `root, err := os.OpenRoot(filepath.Join(t.root, ns))` (`defer root.Close()`) and open target via `root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)`. Map root-escape errors to `syscall.EINVAL` while preserving `os.ErrNotExist` and `os.ErrPermission`.
+    3. Open the data root via `os.OpenRoot(t.root)`, open `ns` with `O_NOFOLLOW` to verify it is a real directory, open `dataRoot.OpenRoot(ns)` and verify `os.SameFile` against the `O_NOFOLLOW` descriptor, then open target via `nsRoot.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)`. Preserve underlying `syscall.Errno` values (e.g. `EMFILE`, `EIO`, `ENOENT`, `EACCES`) and map unclassified root-escape errors (`EXDEV` or non-errno escape) to `syscall.EINVAL`.
     4. Call `info, err := f.Stat()`; if `info.IsDir()` close `f` and return `syscall.EISDIR`; if `!info.Mode().IsRegular()` close `f` and return `syscall.EINVAL`.
   - Acceptance:
     - AC-1.1: Valid regular file in `data/<ns>/sub/file.bin` returns open `*os.File` and `os.FileInfo`.

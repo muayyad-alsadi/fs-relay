@@ -621,3 +621,23 @@ func TestOpenReadOnlyErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestMapRootOpenErrPreservesServerErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want error
+	}{
+		{name: "EMFILE preserved", err: &os.PathError{Op: "openat", Path: "a", Err: syscall.EMFILE}, want: syscall.EMFILE},
+		{name: "EIO preserved", err: &os.PathError{Op: "openat", Path: "a", Err: syscall.EIO}, want: syscall.EIO},
+		{name: "EXDEV mapped", err: &os.PathError{Op: "openat", Path: "a", Err: syscall.EXDEV}, want: syscall.EINVAL},
+		{name: "root escape mapped", err: &os.PathError{Op: "openat", Path: "a", Err: errors.New("path escapes from parent")}, want: syscall.EINVAL},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := mapRootOpenErr(tc.err)
+			if !errors.Is(got, tc.want) {
+				t.Fatalf("mapRootOpenErr(%v) = %v, want %v", tc.err, got, tc.want)
+			}
+		})
+	}
+}

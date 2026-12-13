@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"mime"
 	"net/http"
 	"os"
@@ -36,7 +35,7 @@ func serveHTTPFile(tree *local.Tree, w http.ResponseWriter, r *http.Request) {
 
 func setHTTPFileHeaders(w http.ResponseWriter, info os.FileInfo) {
 	h := w.Header()
-	h.Set("ETag", fmt.Sprintf(`"%x-%x"`, info.Size(), info.ModTime().UnixNano()))
+	h.Set("ETag", local.FileETag(info))
 	h.Set("Cache-Control", "private, no-cache")
 	if ct := mime.TypeByExtension(filepath.Ext(info.Name())); ct != "" {
 		h.Set("Content-Type", ct)

@@ -129,6 +129,47 @@ func TestHTTPFSConditionalAndSymlink(t *testing.T) {
 	}
 }
 
+func TestHTTPFSETagChangesOnSameSizeMtimeRestore(t *testing.T) {
+	root := t.TempDir()
+	p := filepath.Join(root, "demo", "same.bin")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("ABCD"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	orig, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree := local.New(root)
+	t.Cleanup(func() { _ = tree.Close() })
+	const tok = "etag-test-token"
+	srv := httptest.NewServer(newHandler(tree, tok))
+	t.Cleanup(srv.Close)
+
+	u := srv.URL + "/http/demo/same.bin"
+	r1, b1 := doHTTPFS(t, http.MethodGet, u, tok, nil)
+	if r1.StatusCode != http.StatusOK || string(b1) != "ABCD" {
+		t.Fatalf("first GET status=%d body=%q", r1.StatusCode, b1)
+	}
+	etag1 := r1.Header.Get("ETag")
+
+	if err := os.WriteFile(p, []byte("WXYZ"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(p, orig.ModTime(), orig.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	r2, b2 := doHTTPFS(t, http.MethodGet, u, tok, map[string]string{"If-None-Match": etag1})
+	if r2.StatusCode != http.StatusOK || string(b2) != "WXYZ" {
+		t.Fatalf("after rewrite+chtimes status=%d body=%q, want 200 WXYZ", r2.StatusCode, b2)
+	}
+	if r2.Header.Get("ETag") == etag1 {
+		t.Fatalf("ETag did not change after same-size rewrite with restored mtime: %q", etag1)
+	}
+}
+
 func TestHTTPFSErrorsAndAuth(t *testing.T) {
 	srv, _, tok := newHTTPFSTestServer(t)
 	cases := []struct {

@@ -145,26 +145,33 @@ func childKey(t *Tree, ns string, parent uint64, name string) (rel, abs string, 
 	return storedRel(rel, abs), abs, err
 }
 
+// FileETag returns a strong HTTP ETag for info that changes on content writes,
+// renames, and mtime restorations by including dev, ino, size, mtime, and ctime.
+func FileETag(info os.FileInfo) string {
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		u := unixStat(st)
+		return fmt.Sprintf(`"%x-%x-%x-%x-%x"`,
+			uint64(st.Dev), uint64(st.Ino), u.Size, u.Mtim.Nano(), u.Ctim.Nano())
+	}
+	return fmt.Sprintf(`"%x-%x"`, info.Size(), info.ModTime().UnixNano())
+}
+
 // OpenReadOnly opens a regular file inside namespace ns at relative slash-path
 // rel for read-only streaming, refusing directories, non-regular files, and
 // escapes outside data/<ns>.
 func (t *Tree) OpenReadOnly(ns, rel string) (*os.File, os.FileInfo, error) {
-	if err := t.CheckNamespace(ns); err != nil {
-		return nil, nil, err
-	}
-	dir := filepath.Join(t.root, ns)
-	if rel == "" || rel == "." || strings.ContainsRune(rel, 0) {
-		return nil, nil, syscall.EINVAL
-	}
-	if _, err := under(dir, rel); err != nil {
-		return nil, nil, err
-	}
-	root, err := os.OpenRoot(dir)
+	nsRoot, err := t.openNSRoot(ns)
 	if err != nil {
 		return nil, nil, err
 	}
-	defer root.Close()
-	f, err := root.OpenFile(filepath.FromSlash(rel), os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	defer nsRoot.Close()
+	if rel == "" || rel == "." || strings.ContainsRune(rel, 0) {
+		return nil, nil, syscall.EINVAL
+	}
+	if _, err := under(filepath.Join(t.root, ns), rel); err != nil {
+		return nil, nil, err
+	}
+	f, err := nsRoot.OpenFile(filepath.FromSlash(rel), os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, nil, mapRootOpenErr(err)
 	}
@@ -174,6 +181,57 @@ func (t *Tree) OpenReadOnly(ns, rel string) (*os.File, os.FileInfo, error) {
 		return nil, nil, err
 	}
 	return f, info, nil
+}
+
+func (t *Tree) openNSRoot(ns string) (*os.Root, error) {
+	if err := wire.CheckNS(ns); err != nil {
+		return nil, err
+	}
+	dataRoot, err := os.OpenRoot(t.root)
+	if err != nil {
+		return nil, err
+	}
+	defer dataRoot.Close()
+	nsInfo, err := openNoFollowDir(dataRoot, ns)
+	if err != nil {
+		return nil, err
+	}
+	return openVerifiedRoot(dataRoot, ns, nsInfo)
+}
+
+func openNoFollowDir(dataRoot *os.Root, ns string) (os.FileInfo, error) {
+	nsFD, err := dataRoot.OpenFile(ns, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return nil, syscall.ENOTDIR
+		}
+		return nil, mapRootOpenErr(err)
+	}
+	defer nsFD.Close()
+	info, err := nsFD.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, syscall.ENOTDIR
+	}
+	return info, nil
+}
+
+func openVerifiedRoot(dataRoot *os.Root, ns string, want os.FileInfo) (*os.Root, error) {
+	nsRoot, err := dataRoot.OpenRoot(ns)
+	if err != nil {
+		return nil, mapRootOpenErr(err)
+	}
+	got, err := nsRoot.Stat(".")
+	if err != nil || !os.SameFile(want, got) {
+		_ = nsRoot.Close()
+		if err != nil {
+			return nil, err
+		}
+		return nil, syscall.EINVAL
+	}
+	return nsRoot, nil
 }
 
 func statRegular(f *os.File) (os.FileInfo, error) {
@@ -191,14 +249,12 @@ func statRegular(f *os.File) (os.FileInfo, error) {
 }
 
 func mapRootOpenErr(err error) error {
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		return err
-	case errors.Is(err, os.ErrPermission):
-		return err
-	case errors.Is(err, syscall.EISDIR), errors.Is(err, syscall.ENOTDIR), errors.Is(err, syscall.ELOOP):
-		return err
-	default:
+	if errors.Is(err, syscall.EXDEV) {
 		return syscall.EINVAL
 	}
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		return err
+	}
+	return syscall.EINVAL
 }
