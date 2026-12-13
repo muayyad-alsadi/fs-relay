@@ -58,9 +58,9 @@ func rawWrite(h *hub, tree *local.Tree, ns string, rc syscall.RawConn, buf *rawB
 		return err
 	}
 	n, err := tree.WriteAt(context.Background(), ns, req.Fh, req.Offset, data)
+	publishCall(h, tree, ns, wire.Write, wire.Params{Namespace: ns, Fh: req.Fh}, err)
 	if err != nil {
 		return rawStatus(rc, err)
 	}
-	publishCall(h, tree, ns, wire.Write, wire.Params{Namespace: ns, Fh: req.Fh}, nil)
 	return rawReply(rc, 0, n, false)
 }

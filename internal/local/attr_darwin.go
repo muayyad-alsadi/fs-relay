@@ -2,6 +2,7 @@ package local
 
 import (
 	"runtime"
+	"sync"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -24,15 +25,22 @@ func fsNames(st *unix.Statfs_t) (nameLen, frsize uint32) {
 	return nameMax, st.Bsize
 }
 
+// pathBufs holds the buffers of fdPath. A pooled buffer is on the heap,
+// and the Go heap does not move, so its address stays valid while the
+// kernel writes to it. A buffer local to fdPath can stay on the stack,
+// which moves when it grows.
+var pathBufs = sync.Pool{New: func() any { return new([unix.PathMax]byte) }}
+
 // fdPath returns the path of the open file fd, from fcntl(F_GETPATH).
 // macOS has no /proc. x/sys has no F_GETPATH call, so the buffer address
-// goes through FcntlInt; the buffer is on the heap and kept alive.
+// goes through FcntlInt.
 func fdPath(fd int) (string, error) {
-	buf := make([]byte, unix.PathMax)
+	buf := pathBufs.Get().(*[unix.PathMax]byte)
+	defer pathBufs.Put(buf)
 	_, err := unix.FcntlInt(uintptr(fd), unix.F_GETPATH, int(uintptr(unsafe.Pointer(&buf[0]))))
 	runtime.KeepAlive(buf)
 	if err != nil {
 		return "", err
 	}
-	return unix.ByteSliceToString(buf), nil
+	return unix.ByteSliceToString(buf[:]), nil
 }

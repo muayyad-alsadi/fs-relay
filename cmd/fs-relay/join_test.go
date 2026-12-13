@@ -133,10 +133,10 @@ func TestWSEvict(t *testing.T) {
 	if _, err := one.Call(ctx, wire.Mkdir, wire.Params{Inode: 1, Name: "sub", Mode: 0o755}); err != nil {
 		t.Fatal(err)
 	}
-	if got := awaitEvict(t, recv(one.Events())); got.Name != "sub" {
+	if got := awaitChange(t, one.Events()); got.Name != "sub" {
 		t.Fatalf("one %+v", got)
 	}
-	if got := awaitEvict(t, recv(two.Events())); got.Name != "sub" {
+	if got := awaitChange(t, two.Events()); got.Name != "sub" {
 		t.Fatalf("two %+v", got)
 	}
 }
@@ -211,13 +211,17 @@ func awaitEvict(t *testing.T, lines <-chan wire.Pub) wire.Change {
 	return wire.Change{}
 }
 
-func recv(events <-chan wire.Change) <-chan wire.Pub {
-	out := make(chan wire.Pub, 1)
-	go func() {
-		ch := <-events
-		out <- wire.Pub{Evict: &ch}
-	}()
-	return out
+// awaitChange waits for one change on events. It starts no goroutine, so
+// a test that times out leaves nothing blocked.
+func awaitChange(t *testing.T, events <-chan wire.Change) wire.Change {
+	t.Helper()
+	select {
+	case ch := <-events:
+		return ch
+	case <-time.After(2 * time.Second):
+		t.Fatal("no eviction")
+	}
+	return wire.Change{}
 }
 
 func TestReleaseAllReplayedOnRejoin(t *testing.T) {

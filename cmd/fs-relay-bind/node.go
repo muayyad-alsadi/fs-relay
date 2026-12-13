@@ -33,6 +33,7 @@ type node struct {
 	mu    sync.Mutex
 	attr  wire.Attr
 	known bool
+	gen   uint64 // k.epoch() when attr was learned
 	dirty map[*handle]int64
 }
 
@@ -126,9 +127,11 @@ func (n *node) spawn(ctx context.Context, a wire.Attr, out *fuse.EntryOut) (*nod
 }
 
 func (n *node) remember(a wire.Attr) {
+	gen := n.k.epoch()
 	n.mu.Lock()
 	n.attr = a
 	n.known = true
+	n.gen = gen
 	n.mu.Unlock()
 }
 
@@ -138,10 +141,13 @@ func (n *node) forgetAttr() {
 	n.mu.Unlock()
 }
 
+// cached returns the remembered attributes, unless a resync came after
+// they were learned.
 func (n *node) cached() (wire.Attr, bool) {
+	gen := n.k.epoch()
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return n.attr, n.known
+	return n.attr, n.known && n.gen == gen
 }
 
 func (n *node) Getattr(ctx context.Context, f fs.FileHandle, out *fuse.AttrOut) syscall.Errno {

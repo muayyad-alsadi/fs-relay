@@ -395,11 +395,14 @@ func TestDecodeCutMessage(t *testing.T) {
 			if err := tc.decode(tc.msg); err != nil {
 				t.Fatalf("whole message: %v", err)
 			}
-			for _, n := range []int{8, 16, len(tc.msg) / 2, len(tc.msg) - 1} {
-				err := tc.decode(tc.msg[:n])
-				if err != nil && !errors.Is(err, ErrParams) {
+			for _, n := range []int{8, 16, len(tc.msg) / 2} {
+				if err := tc.decode(tc.msg[:n]); !errors.Is(err, ErrParams) {
 					t.Fatalf("cut at %d: %v, want ErrParams", n, err)
 				}
+			}
+			// The last byte is padding: a message without it may decode.
+			if err := tc.decode(tc.msg[:len(tc.msg)-1]); err != nil && !errors.Is(err, ErrParams) {
+				t.Fatalf("padding cut: %v, want nil or ErrParams", err)
 			}
 		})
 	}

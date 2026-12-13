@@ -27,7 +27,7 @@ func mkdir(ctx context.Context, t *Tree, p wire.Params) (wire.Result, error) {
 		if err := os.Mkdir(abs, mode); err != nil {
 			return wire.Result{}, wrap("mkdir", err)
 		}
-		a, err := statAttr(abs, t.assign(p.Namespace, rel))
+		a, err := statAttr(abs, t.assign(p.Namespace, storedRel(rel, abs)))
 		if err != nil {
 			return wire.Result{}, wrap("mkdir", err)
 		}
@@ -171,7 +171,7 @@ func symlink(ctx context.Context, t *Tree, p wire.Params) (wire.Result, error) {
 		if err := os.Symlink(p.Target, abs); err != nil {
 			return wire.Result{}, wrap("symlink", err)
 		}
-		a, err := statAttr(abs, t.assign(p.Namespace, rel))
+		a, err := statAttr(abs, t.assign(p.Namespace, storedRel(rel, abs)))
 		if err != nil {
 			return wire.Result{}, wrap("symlink", err)
 		}

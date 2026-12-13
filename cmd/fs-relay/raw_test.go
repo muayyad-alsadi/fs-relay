@@ -97,29 +97,43 @@ func TestRawLargeWrite(t *testing.T) {
 	}
 }
 
+// A raw write evicts the name, also when it fails: a failed write may
+// have stored some bytes.
 func TestRawEvict(t *testing.T) {
-	tree := newTestTree(t)
-	t.Cleanup(func() { _ = tree.Close() })
-	hnd, _ := handler(tree, newHub(testToken))
-	srv := httptest.NewServer(hnd)
-	t.Cleanup(srv.Close)
-	ctx := context.Background()
-	joined := dialJoin(t, srv.Client(), srv.URL, "")
-	defer joined.cancel()
-	file, err := tree.Call(ctx, wire.Create, wire.Params{Namespace: "demo", Inode: 1, Name: "a", Mode: 0o644, Flags: syscall.O_RDWR})
-	if err != nil {
-		t.Fatal(err)
+	tests := []struct {
+		name    string
+		flags   uint32
+		wantErr bool
+	}{
+		{"write", syscall.O_RDWR, false},
+		{"failed write", syscall.O_RDONLY, true},
 	}
-	raw, err := client.DialRaw(ctx, srv.URL, "demo", testToken)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = raw.Close() })
-	if _, err := raw.Write(ctx, file.Fh, 0, []byte("hi")); err != nil {
-		t.Fatal(err)
-	}
-	if got := awaitEvict(t, joined.lines); got.Name != "a" {
-		t.Fatalf("write %+v", got)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tree := newTestTree(t)
+			t.Cleanup(func() { _ = tree.Close() })
+			hnd, _ := handler(tree, newHub(testToken))
+			srv := httptest.NewServer(hnd)
+			t.Cleanup(srv.Close)
+			ctx := context.Background()
+			joined := dialJoin(t, srv.Client(), srv.URL, "")
+			defer joined.cancel()
+			file, err := tree.Call(ctx, wire.Create, wire.Params{Namespace: "demo", Inode: 1, Name: "a", Mode: 0o644, Flags: tt.flags})
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := client.DialRaw(ctx, srv.URL, "demo", testToken)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = raw.Close() })
+			if _, err := raw.Write(ctx, file.Fh, 0, []byte("hi")); (err != nil) != tt.wantErr {
+				t.Fatalf("write: %v, want an error: %v", err, tt.wantErr)
+			}
+			if got := awaitEvict(t, joined.lines); got.Name != "a" {
+				t.Fatalf("write %+v", got)
+			}
+		})
 	}
 }
 

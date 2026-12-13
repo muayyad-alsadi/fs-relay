@@ -224,7 +224,3 @@ See [LICENSE.md](LICENSE.md) for details.
     <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=muayyad-alsadi/fs-relay&type=Date" />
   </picture>
 </a>
-# BEGIN ANSIBLE MANAGED BLOCK
-x=1
-y=2
-# END ANSIBLE MANAGED BLOCK

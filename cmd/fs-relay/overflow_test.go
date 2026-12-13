@@ -102,5 +102,5 @@ func cancelMembers(h *hub, ns string) {
 
 func nextEvent(t *testing.T, src eventSource) wire.Change {
 	t.Helper()
-	return awaitEvict(t, recv(src.Events()))
+	return awaitChange(t, src.Events())
 }

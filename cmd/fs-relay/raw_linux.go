@@ -47,11 +47,11 @@ func rawWrite(h *hub, tree *local.Tree, ns string, rc syscall.RawConn, pipe *raw
 		return err
 	}
 	n, err := tree.SpliceWrite(context.Background(), ns, req.Fh, req.Offset, pipe, int(req.Length))
+	publishCall(h, tree, ns, wire.Write, wire.Params{Namespace: ns, Fh: req.Fh}, err)
 	if err != nil {
 		_ = pipe.Reset()
 		return rawStatus(rc, err)
 	}
-	publishCall(h, tree, ns, wire.Write, wire.Params{Namespace: ns, Fh: req.Fh}, nil)
 	return rawReply(rc, 0, n, false)
 }
 

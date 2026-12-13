@@ -2,6 +2,7 @@ package local
 
 import (
 	"path/filepath"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -20,12 +21,25 @@ func storedRel(rel, abs string) string {
 	return childRel(parent, name)
 }
 
-// storedPath is storedRel for a path relative to the namespace.
+// storedPath is storedRel for each name of a path relative to the
+// namespace, so "dir/file" becomes "Dir/file" when the volume stores
+// "Dir". Lookup keys each name the same way, one step at a time. The
+// caller has seen each parent as a directory, not a link.
 func (t *Tree) storedPath(ns, rel string) string {
-	if abs, err := t.abs(ns, rel); err == nil {
-		return storedRel(rel, abs)
+	dir, err := t.nsDir(ns)
+	if err != nil {
+		return rel
 	}
-	return rel
+	out := ""
+	for _, name := range strings.Split(rel, "/") {
+		next := childRel(out, name)
+		abs, err := under(dir, next)
+		if err != nil {
+			return rel
+		}
+		out = storedRel(next, abs)
+	}
+	return out
 }
 
 // storedName returns the last name of abs as fcntl(F_GETPATH) gives it.

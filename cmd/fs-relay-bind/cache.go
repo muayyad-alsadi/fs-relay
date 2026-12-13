@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 
 	"fs-relay/internal/wire"
 
@@ -32,6 +33,18 @@ type kernel struct {
 	dirs map[uint64][]wire.Dirent
 	ownN map[ownKey]int
 	held int
+	// gen counts resyncs. A fetch or an attribute from before a resync
+	// carries an older gen, and the cache refuses it.
+	gen atomic.Uint64
+}
+
+// epoch returns the resync count. A fetch reads it before it calls the
+// server and passes it back with the result.
+func (k *kernel) epoch() (gen uint64) {
+	if k != nil {
+		gen = k.gen.Load()
+	}
+	return gen
 }
 
 func newKernel() *kernel {
@@ -64,12 +77,17 @@ func (k *kernel) loop(ctx context.Context, events <-chan wire.Change) {
 	}
 }
 
-func (k *kernel) rememberBlob(parent uint64, name string, ino uint64, data []byte) {
+// rememberBlob keeps a prefetched body. gen is k.epoch() from before the
+// fetch: a body fetched before a resync is refused.
+func (k *kernel) rememberBlob(gen, parent uint64, name string, ino uint64, data []byte) {
 	if ino == 0 || len(data) == 0 {
 		return
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	if gen != k.gen.Load() {
+		return
+	}
 	k.ensure()
 	old := len(k.body[ino])
 	if k.held-old+len(data) > maxHeld {
@@ -173,12 +191,16 @@ func (k *kernel) dropOwn(key ownKey) {
 	k.ownN[key] = n - 1
 }
 
-func (k *kernel) rememberDir(ino uint64, entries []wire.Dirent) {
+// rememberDir keeps a prefetched listing. gen is as for rememberBlob.
+func (k *kernel) rememberDir(gen, ino uint64, entries []wire.Dirent) {
 	if k == nil || ino == 0 {
 		return
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	if gen != k.gen.Load() {
+		return
+	}
 	if k.dirs == nil {
 		k.dirs = map[uint64][]wire.Dirent{}
 	}
@@ -201,12 +223,16 @@ func (k *kernel) dir(ino uint64) ([]wire.Dirent, bool) {
 	return e, ok
 }
 
-// resync drops the prefetched bodies and listings. Only a change drops them,
-// and changes may be lost while the event stream is down (docs/limits.md, L7).
-// Kernel entries and attributes expire on their own timeouts.
+// resync drops the prefetched bodies and listings, and the attributes the
+// nodes remember. Only a change drops them, and changes may be lost while
+// the event stream is down (docs/limits.md, L7). The new gen makes the
+// cache refuse a fetch that started before the resync, and makes each node
+// ask the server for its attributes again. Kernel entries expire on their
+// own timeouts.
 func (k *kernel) resync() {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	k.gen.Add(1)
 	k.body, k.who, k.dirs = nil, nil, nil
 	k.held = 0
 }

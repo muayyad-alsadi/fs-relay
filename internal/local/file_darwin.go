@@ -17,6 +17,13 @@ const copyChunk = 1 << 20
 // copyLoop copies up to n bytes from rfd at offIn to wfd at offOut with
 // pread and pwrite. A short count is EOF.
 func copyLoop(rfd int, offIn int64, wfd int, offOut int64, n int) (int, error) {
+	same, err := sameFile(rfd, wfd)
+	if err != nil {
+		return 0, err
+	}
+	if same && offIn < offOut+int64(n) && offOut < offIn+int64(n) {
+		return 0, syscall.EINVAL // as copy_file_range on Linux
+	}
 	buf := make([]byte, min(n, copyChunk))
 	copied := 0
 	for copied < n {
@@ -33,6 +40,18 @@ func copyLoop(rfd int, offIn int64, wfd int, offOut int64, n int) (int, error) {
 		copied += c
 	}
 	return copied, nil
+}
+
+// sameFile reports whether two descriptors name one file.
+func sameFile(a, b int) (bool, error) {
+	var sa, sb unix.Stat_t
+	if err := unix.Fstat(a, &sa); err != nil {
+		return false, err
+	}
+	if err := unix.Fstat(b, &sb); err != nil {
+		return false, err
+	}
+	return sa.Dev == sb.Dev && sa.Ino == sb.Ino, nil
 }
 
 func pwriteAll(fd int, b []byte, off int64) error {

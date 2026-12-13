@@ -113,6 +113,13 @@ func TestCopyFileRange(t *testing.T) {
 	if errnoOf(t, err) != syscall.EINVAL {
 		t.Fatalf("flags: %v", err)
 	}
+	same := callErr(t, tr, wire.CopyFileRange, wire.Params{Fh: src.Fh, Size: 2, FhOut: src.Fh, OffsetOut: 1})
+	if errnoOf(t, same) != syscall.EINVAL {
+		t.Fatalf("overlap in one file: %v", same)
+	}
+	if got := call(t, tr, wire.Read, wire.Params{Fh: src.Fh, Size: 16}); string(got.Data) != "abcdef" {
+		t.Fatalf("src after the refused overlap %q", got.Data)
+	}
 	err = callErr(t, tr, wire.CopyFileRange, wire.Params{Fh: src.Fh, Size: 1, FhOut: 99})
 	if errnoOf(t, err) != syscall.EBADF {
 		t.Fatalf("fh: %v", err)

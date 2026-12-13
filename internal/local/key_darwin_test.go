@@ -86,3 +86,38 @@ func TestDarwinHardLinkKeepsItsName(t *testing.T) {
 		t.Fatal("two links share one key")
 	}
 }
+
+// create keys the name as the volume stores it: HFS+ stores a composed
+// name decomposed, and a lookup of the stored name finds the same inode.
+func TestDarwinCreateKeysStoredName(t *testing.T) {
+	tr, dir := newTree(t)
+	made := call(t, tr, wire.Create, wire.Params{Inode: 1, Name: "\xc3\xa9", Mode: 0o644, Flags: syscall.O_RDWR})
+	names, err := os.ReadDir(filepath.Join(dir, "demo"))
+	if err != nil || len(names) != 1 {
+		t.Fatalf("listing %v %v", names, err)
+	}
+	if got := ino(t, tr, names[0].Name()); got != made.Attr.Ino {
+		t.Fatalf("stored %q is %d, create gave %d", names[0].Name(), got, made.Attr.Ino)
+	}
+}
+
+// resolve keys every name of a path as lookup does, parents included.
+func TestDarwinResolveKeysEveryName(t *testing.T) {
+	tr, dir := newTree(t)
+	ns := filepath.Join(dir, "demo")
+	if err := os.Mkdir(filepath.Join(ns, "Dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ns, "Dir", "file"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(ns, "dir")); err != nil {
+		t.Skip("volume tells Dir from dir")
+	}
+	parent := ino(t, tr, "Dir")
+	want := call(t, tr, wire.Lookup, wire.Params{Inode: parent, Name: "file"}).Attr.Ino
+	res := call(t, tr, wire.Resolve, wire.Params{Paths: []string{"dir/file"}})
+	if len(res.Inodes) != 1 || res.Inodes[0] != want {
+		t.Fatalf("resolve %v, lookup %d", res.Inodes, want)
+	}
+}
