@@ -88,6 +88,11 @@
           - shell: 'printf x >> {{ c }}'
             changed_when: false
             check_mode: false
+          - command: 'printf hi'
+            changed_when: false
+            check_mode: false
+            register: v_info
+          - copy: {dest: '{{ p }}.info', content: "{{ v_info.stdout }}\n"}
           - assert:
               that:
                 - v_copy.changed

@@ -63,12 +63,12 @@ RFC 2119 and RFC 8174. When you depart from a SHOULD, say so and why in the PR.
     `command`/`shell` tasks so they run only once.
 
 ```bash
-# Fast literal Go edit + delete (in-process text_replace + gofmt validation)
+# Fast literal Go edit + delete (in-process text_replace + per-edit gofmt)
 .agents/ap.py <<'YML'
 - text_replace:
-    validate: 'gofmt -e %s'
     edits:
       - path: cmd/fs-relay/main.go
+        validate: 'gofmt -e %s'
         old_text: !unsafe "\treturn err\n"
         new_text: !unsafe "\treturn fmt.Errorf(\"open: %w\", err)\n"
       - path: README.md
@@ -116,7 +116,6 @@ YML
       - "'open: %w' in lookup('file', 'cmd/fs-relay/main.go')"
       - "optional_step is skipped"
     fail_msg: batch result mismatch
-  when: not ansible_check_mode
 YML
 ```
 
