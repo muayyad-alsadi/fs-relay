@@ -1,16 +1,187 @@
 # AGENTS.md
 
-Working notes for agents in this repo. `SPEC.md` holds the design; this file holds how the code is written.
+Rules for agents that work in this repo. `SPEC.md` holds the design.
 
-`fs-relay` is an HTTP relay of FUSE calls to a local directory, in Go. The wire is FlatBuffers. Five packages, on purpose; do not add a sixth: `cmd/fs-relay`, `cmd/fs-relay-bind`, `internal/wire` (codec), `internal/local` (every `os` call, inode map, handles, locks, error sentinels), `internal/client` (the POST and the websocket).
+The key words MUST, MUST NOT, SHOULD, SHOULD NOT, and MAY are used as in
+RFC 2119 and RFC 8174. When you depart from a SHOULD, say so and why in the PR.
 
-## Who the words are for
+## Required reading
 
-The person reading the welcome page, the README, a flag, or an error is a sysadmin. They are the driver. A driver does not need to be a mechanical engineer to drive the car. They need to know what the car offers, how to start it, and how it compares with the other cars. They do not need the workshop notes.
+- Before you edit any `.go` file, you MUST read
+  [docs/agents/golang.md](docs/agents/golang.md). After you edit, you MUST
+  run `just lint`, then `just complexity <package>` for each package you
+  changed. A function you touched that is marked `!` is over the bar: split
+  it. See [Commands](#commands).
+- You MUST NOT run `rg`, `grep`, `find`, `git grep`, or `ls -R`, and you
+  MUST NOT search the code or the docs in any other way, until you have
+  run ripwire for the same question. Use another tool only when ripwire
+  does not answer it, and say so in your report. Ripwire searches the
+  code and the docs of this repo. For more, read
+  [docs/agents/ripwire.md](docs/agents/ripwire.md).
+  - `ripwire . --recall="<topic>"`: find the doc sections on a topic.
+  - `ripwire . --for="<task>"`: find the code a task touches. Add
+    `--signatures-only` or `--token-budget=2000` to keep it short.
+  - `ripwire . --callers=SYM` and `--callees=SYM`: one hop up or down.
+  - `ripwire . --impact=SYM`: the blast radius, before you change SYM.
+  - A hook enforces this in Claude Code, Codex, Cursor, Gemini CLI, and
+    OpenCode: a search before any ripwire call in the session is
+    blocked, with the reason. A search that reads a pipe
+    (`cmd | grep x`) passes. All configs call one script,
+    `.agents/hooks/ripwire-first.py`; change the rule only there.
+- Agents SHOULD act (edit files, download, unarchive, call APIs) by
+  running `.agents/ap.py <<'YML'` with Ansible tasks on stdin. When you
+  act in another way, say why in your report. This covers new files
+  (`copy` with `content`), deletes (`file: state: absent`), and every
+  edit you would make with `Write`, `Edit`, `sed`, `rm`, or a Python
+  heredoc.
+  A delete MUST be `file: {path: P, state: absent}`, never `rm -rf`:
+  the agent's safety check can block `rm -rf` on a path it cannot
+  read, such as a path in a variable.
+  - It is idempotent: a second run reports `Changed 0`.
+  - One batch can loop, find, edit, and report.
+  - Put many tasks in one batch: one round trip.
+  - Optionally pass `--check --diff` to preview.
+  - One Bash call can run the batch with `--check --diff`, and then
+    without it. The apply then runs before you read the diff.
+  - After a batch that edits files, SHOULD run it again with `--check`
+    in the same call (see the second example). It MUST report
+    `Changed 0`; a task that still changes would edit again on each
+    run.
+  - `just roles` lists the roles in `.agents/roles` and their vars.
+  - Common modules: `replace`, `lineinfile`, `blockinfile` (with
+    `insertafter`), `copy` (with `content` in Jinja2, including
+    `from_json` and `to_nice_json`), `community.general.xml` (with
+    `xpath`), `community.general.ini_file`, `debug`, and `slurp`.
+  - SHOULD write every multi-line value as `|2`. Indent its text 2
+    columns past its key; the file gets it at the key's column. Do
+    not add `-` or `+`, and do not use `>`, unless the file must not
+    end in a newline.
+  - With `replace`, SHOULD match whole lines: end the regexp with
+    `\n`, so the `|2` block (which ends in one `\n`) puts the line
+    end back. To change text inside one line, use a quoted one-line
+    string, not a block.
+  - Task keywords: `when`, `register`, `loop`, `check_mode`,
+    `changed_when`, `failed_when`.
+  - SHOULD validate edits (when possible) with the likes of `validate: 'python3 -m json.tool %s'`, `validate: 'jq -e . %s >/dev/null'`, `validate: 'xmllint --noout %s'`, ...
+  - At the end, SHOULD have an `assert` task with a list of `that`
+    and a `fail_msg`. Assert the joint between old and new text, not
+    only the new text: `is search('new last line\n  next old line')`.
+  - Literal text MUST NOT go inline in a batch. Literal text is code,
+    or any text with `\`, `{{`, `{%`, `{#`, `$`, a backtick, a tab, or
+    a quote. Inline, it passes through YAML, Jinja2, and a regexp, and
+    each of them can change it. Do this instead (see the example):
+    - MUST write the new text to a file with a quoted heredoc:
+      `cat > "$d/1.new" <<'AP_TEXT_END'`. The tag MUST NOT be a line
+      of the text: never `EOF` or `YML`. Use `AP_TEXT_END2` when the
+      text shows this rule.
+    - MUST cut the old text from the file, and MUST NOT type it again:
+      `sed -n '12,20p' FILE > "$d/1.old"`.
+    - MUST use `printf` for text without a final newline, or with CRLF:
+      `printf '%s' 'text' > "$d/1.new"`. A delete: `: > "$d/1.new"`.
+    - MUST pass the folder with `ap.py -e "d=$d"`, and MUST keep the
+      batch tag quoted (`<<'YML'`). After the last run, MUST remove
+      the folder with `ap.py`, not `rm -rf` (see the example).
+    - MUST change text with the `text_replace` role, and MUST make a
+      new file with `copy: {src: '{{ d }}/f', dest: PATH}`. MUST NOT
+      put literal text in `replace:`, `content:`, `block:`, or `line:`.
+    - Your tool call turns `\uXXXX` into its character. MUST write that
+      text with `printf '\134u00e9'`.
+  - Inline values are allowed only for short text without those
+    characters: a regexp pattern, a key, a version number.
+  - Details: [ansible.md](docs/agents/ansible.md).
 
-Write the README, the welcome page, flags, and errors that way. Say what fs-relay is, what a mount can do, how to run it, and how the timings compare with the other filesystems. Leave out encodings, package names, which function answered the call, the clock time of a benchmark run, and a tool's exit status. Those facts do not help someone decide to mount it or operate it.
+```bash
+# literal text goes in files; the quoted tag keeps every byte
+d=$(mktemp -d)
+cat > "$d/1.old" <<'AP_TEXT_END'
+	return err
+AP_TEXT_END
+cat > "$d/1.new" <<'AP_TEXT_END'
+	return fmt.Errorf("open: %w", err)
+AP_TEXT_END
+.agents/ap.py -e "d=$d" <<'YML'
+# set a key: replace the line, or add it
+- lineinfile: {path: .env, regexp: '^PORT=', line: 'PORT=8080'}
+# one line for each item; make the file if it is missing
+- lineinfile: {path: .gitignore, line: '{{ item }}', create: true}
+  loop: [/dist/, '*.log', .env]
+# add a block at the end; a second run replaces it, not adds it
+- blockinfile:
+    path: README.md
+    marker: '<!-- {mark} ap: license -->'
+    insertafter: EOF
+    block: |2
+      ## License
 
-The README section on earlier designs is the exception. It speaks to developers, and its job is to stop a retry: say what was already measured and that it stays out. The run that produced a published number is recorded in `ROADMAP.md`, not in the README.
+      MIT
+# write a new file; force: false keeps a file that exists
+- copy:
+    dest: docs/notes.md
+    force: false
+    content: |2
+      # Notes
+
+      Port: 8080.
+# replace literal text, byte for byte: no escapes, no regexp
+- include_role: {name: text_replace}
+  vars:
+    edits:
+      - {path: cmd/fs-relay/main.go, old: '{{ d }}/1.old', new: '{{ d }}/1.new'}
+# move Go functions by name with the go_move role (`just roles`)
+- include_role: {name: go_move}
+  vars: {go_src: internal/local/file.go, go_dest: internal/local/file_linux.go}
+  loop: [copyLoop, spliceAll]
+  loop_control: {loop_var: go_func}
+# check the result; skip in --check, where files are not changed yet
+- assert:
+    that:
+      - "'PORT=8080' in lookup('file', '.env')"
+      - "'## License' in lookup('file', 'README.md')"
+      - "'open: %w' in lookup('file', 'cmd/fs-relay/main.go')"
+      - "'func copyLoop' in lookup('file', 'internal/local/file_linux.go')"
+    fail_msg: an edit did not land
+  when: not ansible_check_mode
+YML
+.agents/ap.py -e "d=$d" <<<'- file: {path: "{{ d }}", state: absent}'
+```
+
+```bash
+# keep the batch in $t, apply it, then rerun it with --check: the rerun
+# writes nothing and MUST print "Changed 0"
+t=$(cat <<'YML'
+- lineinfile: {path: .env, regexp: '^PORT=', line: 'PORT=8080'}
+- lineinfile: {path: .gitignore, line: .env, create: true}
+YML
+)
+.agents/ap.py <<<"$t" && .agents/ap.py --check <<<"$t" | tail -1
+```
+
+- Sila searches shared memory: lessons, fixes, and decisions from past
+  sessions in this project and in other projects. When you are stuck on an
+  error, or before you design a fix, you MUST search Sila first. Another Go
+  project may have met the same problem.
+  - `sila recall "<error text>"`: find how this error was fixed before.
+  - `sila search "<q>" --omni`: search past sessions and docs.
+  - `sila lesson "<symptom>" --cause=... --fix=...`: record a new fix.
+  - `sila prime`: start a session, list the goals.
+- Before you create or work on a goal under `goals/`, or write to project
+  memory, you MUST read [docs/agents/sila.md](docs/agents/sila.md).
+- Ripwire answers "where is it in this repo?". Sila answers "did we solve
+  this before, in any project?". Use both before you search by hand.
+
+## Project
+
+`fs-relay` relays FUSE calls over HTTP to a local directory. It is written in
+Go. The wire format is FlatBuffers. There are five packages. You MUST NOT add
+a sixth.
+
+| Package | Holds |
+|---|---|
+| `cmd/fs-relay` | the server |
+| `cmd/fs-relay-bind` | the mount client |
+| `internal/wire` | the codec |
+| `internal/local` | every `os` call, inodes, handles, locks, errors |
+| `internal/client` | the POST and the websocket |
 
 ## Agent Language
 
@@ -18,126 +189,101 @@ Agent must write in ASD-STE100 Simplified Technical English. Use short sentences
 Agent must write for readers who use English as a second language.
 Agent must write clearly, as one human talking to another human.
 
+## User-facing text
+
+The README, the welcome page, flags, and errors are for a sysadmin. Say what
+fs-relay does, how to run it, and how it compares with other filesystems.
+Leave out internals: encodings, package and function names, benchmark clock
+times, and exit statuses.
+
+Exceptions:
+
+- The README section on earlier designs is for developers. It says what was
+  measured and why the design stays out.
+- `ROADMAP.md` records the run behind each published number. The README
+  states only the comparison.
+
 ## Commands
 
-The `justfile` is the one workflow for people, agents, and CI. Run housekeeping through `just`, not `go`, `gofmt`, or `flatc` by hand. If no recipe covers a task, add one first.
+The `justfile` is the one workflow for people, agents, and CI. You MUST run
+housekeeping through `just`, not `go`, `gofmt`, or `flatc` directly. If no
+recipe covers a task, add one first.
 
 ```bash
 just flatc
-just fmt
+just lint
+just complexity cmd/fs-relay-bind
 just check
 just build
 ```
 
 For the full list, run `just` without arguments.
 
-## Errors
-
-- Return errors; never log an error and return it too.
-- Wrap with context: `fmt.Errorf("mkdir %s: %w", name, err)`.
-- Match with `errors.Is`/`errors.As`, never by comparing strings.
-- Errno travels as a number. `internal/local` returns `syscall.Errno` or wraps it; one table in `cmd/fs-relay` turns an error into `error.code`, and one in `cmd/fs-relay-bind` turns the code back into an errno.
-- No `panic` outside a startup invariant.
-
-## Functions
-
-- Guard clauses and early returns; no `else` after a `return`.
-- One level of abstraction per function: it decides, or it does I/O, not both.
-- Keep functions under roughly 40 lines and nesting under four levels.
-- If a block needs a comment explaining what it does, extract it and use the comment as the name.
-- A boolean parameter that flips behavior is two functions wearing one name.
-- `switch` over a closed set (the method names), not an if-chain; dispatch through one table of method to handler.
-
-## Types and seams
-
-- Pass the concrete type until a second implementation exists; then declare the smallest interface at the consumer.
-- No interface with one implementation and one caller. No `XxxManager`/`XxxService` that forwards calls.
-- Dependencies arrive through the constructor. No package-level mutable state, no `init()`.
-- `internal/wire` imports neither `net/http`, go-fuse nor `os`.
-- Only `internal/local` touches the filesystem, and it resolves every path under `data/<namespace>/` in one function that refuses escape.
-
-## Spaghetti and ravioli
-
-- One entry point, one exit per branch; iterate once and collect, then act.
-- Prefer a data table (method handlers, errno mappings) to a chain of special cases.
-- Every indirection earns its keep: a second caller, a seam a test cannot get otherwise, or a real boundary (HTTP, FUSE, syscalls).
-- If a wrapper's body is a single call, delete the wrapper.
-
-## Concurrency
-
-- `context.Context` is the first parameter and is never stored in a struct.
-- Every goroutine has an owner and a shutdown path; `Close` waits for it.
-- The inode map and handle table are guarded by one owner each; never hold their lock across file I/O or a network call.
-- A lock waiter holds no mutex while it waits on its connection.
-
 ## Tests
 
-- Table-driven; `t.Helper()` in helpers, `t.TempDir()` for paths, no `time.Sleep`.
-- Assert through the public surface of `internal/local` against a real temp directory. Use `net/http/httptest` for the HTTP edge.
-- Anything that needs a real mount is not a unit test; it belongs in the README smoke checklist.
+- Table-driven. Use `t.Helper()` in helpers and `t.TempDir()` for paths.
+  No `time.Sleep`.
+- Assert through the public surface of `internal/local` against a real temp
+  directory. Use `net/http/httptest` for the HTTP edge.
+- A test that needs a real mount is not a unit test. It goes in the README
+  smoke checklist.
 
 ## Dependencies
 
-Standard library first. Expected: `go-fuse`, `github.com/google/flatbuffers`, and `golang.org/x/sys/unix` for the syscalls the standard library does not wrap. UUIDv7 is a small local function. Ask before adding another.
+Standard library first. Expected: `go-fuse`, `github.com/google/flatbuffers`,
+and `golang.org/x/sys/unix`. UUIDv7 is a small local function. You MUST ask
+before you add a dependency.
 
-`internal/wire/fsrelay_generated.go` is generated. Regenerate it with `just flatc`. Do not hand-edit it.
+## Changelog
+
+Each change that a user or a contributor can see MUST add one fragment,
+`docs/changelog.d/<slug>.md`. Use the branch name as the slug. Fragments
+prevent merge conflicts in `CHANGELOG.md`. You MUST NOT edit `CHANGELOG.md`
+for an unreleased change.
+
+A fragment holds `### Added`, `### Changed`, `### Deprecated`, `### Removed`,
+`### Fixed`, or `### Security` headings, each with bullets. Write each bullet
+for the sysadmin: say what they get, not how the code does it.
+
+```markdown
+### Fixed
+
+- A Mac mount now reports a busy lock as busy, not as a deadlock.
+```
+
+At release, collect the fragments into `CHANGELOG.md`. This deletes them:
+
+```bash
+just collect-changelog v0.3.1 slug1 slug2
+```
 
 ## Done means
 
-- `just verify` passes: gofmt, vet, tests, the race detector, and the macOS client vet. CI runs the same recipes in separate jobs.
-- New exported identifiers have doc comments; a new operation has a `local` test and a golden case in `wire`.
-- The run that produced a published benchmark number is recorded in `ROADMAP.md`. The README states the comparison.
+- `just verify` passes: gofmt, vet, tests, the race detector, and the macOS
+  client vet. CI runs the same recipes.
+- `just lint` passes: no new complexity or nesting debt. CI does not run
+  it, because CI has no ripwire. Run it before each commit.
 - A behavior change updates `SPEC.md` and `ROADMAP.md` in the same change.
+- A visible change has a changelog fragment.
 
-<!-- sila:begin (managed by sila; content inside is regenerated by `sila install` / `sila agents sync`) -->
-<!-- sila:meta rev=1 scope=core hash=a57df412ba43bc74 -->
-## 0. Safety Rails (NEVER Do This)
-- No unprompted remote push: Local commits are autonomous; remote push requires user consent.
-- No unauthorized repo creation or re-homing: NEVER run 'gh repo create' or push external specs to personal namespaces; fail closed on auth hurdles.
+## Safety rails
 
-## 1. Working Relationship & Discipline
-- Concise and direct.
-- Terminal Markdown: Keep visible line and table width under 80 chars; no hard breaks inside bullets or links.
-- Decision Brief & `/adoo` Receipts: Lead with 1-line verdict ("X happens because Y, confirmed by Z"), compact receipt/risk table, file links, and next action. No 1-5 scores.
-- Verified Repo Runbook Primacy: Never guess commands; verify exit code 0 locally.
-- Closed-Loop Goal Attribution (6 Steps) for `goals/<slug>/`:
-  1. Check every completed task `- [x]` in `goals/<slug>/plan.md`.
-  2. Write markdown evidence with a standalone `Verdict: PASS` line.
-  3. Commit with `(goals/<slug>/goal.md)` or `[goal: <slug>]` under `feat:`, `fix:`, `refactor:`, `perf:`, or `chore:` (`docs:`/`test:` ignored).
-  4. Certify via `sila goals certify <slug> --evidence=goals/<slug>/evidence.md` or `sila goals audit <slug>`.
-  5. Run `sila goals` to reconcile `goals/README.md` and commit receipts.
-  6. Verify `sila goals --json` reports `status: "implemented"`, `verification_status: "verified"`, `unverified_count: 0`, and clean `git status`.
+- You MUST NOT push to a remote without consent from the user. Local
+  commits are allowed.
+- Work on a feature branch.
+- You MUST NOT run `gh repo create`. You MUST NOT push to a personal
+  namespace. Stop on an auth failure.
+- You MUST NOT accept a quality finding. Do not run `just ack` or
+  `ripwire --quality-ack`, and do not edit `.ripwire_quality_acks`. When
+  `just lint` fails and the fix is wrong, stop and suggest the exact
+  `just ack` command to the human. A human reviewer approves it.
 
-## Sila Trigger Contract
+## Reports
 
-Memory writes are required by the goal contract and enforced by `sila gate`.
-- `sila prime` (start) → briefing + goals.
-- `sila recall "<symptom>"` (stuck) → prior resolutions.
-- `sila memo "<directive>" --files=...` (decision) → grounded directive.
-- `sila lesson "<symptom>" --cause=... --fix=...` (solved) → grounded lesson.
-- `sila case "<intent>" --approach=... --invariant=...` (pattern) → case record.
-- `sila facts verify` (grounding) → file/ledger evidence.
-- `sila gate` (before commit) → deterministic quality receipt.
-- `sila handoff "<summary>" --open=...` (end) → handoff record.
-- `sila sync` (after changes) → cross-harness continuity.
-- `sila salam`, `sila guide`, `docs/reference.md` → detail.
-- Prior research/specs (BEFORE grep/find): `sila search "<q>" --omni` (`omni_search`), `sila search expand <id>` (`get_message_context`), `sila doc search "<q>"` (`search_docs`).
-- Activity/domains/review/skills: `sila standup last 24h`, `sila digest --since=24h`, `sila recap`; `sila guide` (`get_operational_guidebook`), `sila learn`, `sila persona`, `sila hire --for-goal=<slug>`, `sila audit` (`audit_goal`), `sila skill` (`skill_search`, `skill_load`).
-- Symbols/decisions: `sila edit-check --symbol=<sym>`, `sila safe-delete --symbol=<sym>`, `sila note --symbol=<sym>`, `sila decision` (`create_decision`), `sila vision triage`.
-
----
-
-## Stack-Specific Standards (Go)
-
-- 1. Code Review & Hygiene: prefer the standard library; the modules already in `go.mod` are allowed. Keep CGO off so the build stays pure Go, and keep files under 1,000 lines, generated files excluded.
-- 2. Goroutine & Context Safety: require context.Context on all background routines; declare defer cancel() immediately after timeout context creation; ensure goroutine leak prevention.
-- 3. Goal Scaffolding: break findings into discrete single-outcome packages under goals/<slug>/ with goal.md, facts.md, plan.md, and explicit dependencies.
-- 4. Test-Driven Implementation: claim goal locks before editing; write table-driven tests verifying both acceptance assertions and negative rejection paths.
-- 5. Quality Gates & Race Detector Discipline: verify changes locally with linter scripts and full race detection ('go test -race ./...') with zero tolerance for data races.
-- 6. Attributed Commits: use semantic prefixes containing the goal slug: feat(scope): desc [goal: <slug>]; run sila goals audit to certify receipts.
-- 7. Git Branch Discipline: develop on dedicated feature branches; never push unprompted to remotes; re-verify race tests on merged main.
-- 8. Security & Trust Boundaries: validate all CLI flags and stdin readers; enforce UID ownership; use mode 0600 on sensitive temporary storage.
-- 9. Release Lifecycle & Value Changelog: implement a 24-hour cached daily version check, offer direct upgrades, provide a human-readable benefits-focused changelog, and credit contributors.
-
----
-<!-- sila:end -->
+- Be concise and direct.
+- Keep each line and table in terminal Markdown under 80 characters wide.
+  Do not hard-wrap a bullet or a link.
+- Start with a one-line verdict: "X happens because Y, confirmed by Z".
+  Then a short table of evidence and risks, file links, and the next action.
+  No 1–5 scores.
+- Do not guess a command. Run it and check that it exits with status 0.

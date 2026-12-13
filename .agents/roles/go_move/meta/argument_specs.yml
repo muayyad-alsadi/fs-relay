@@ -1,0 +1,21 @@
+argument_specs:
+  main:
+    short_description: Move one Go function or method to another Go file.
+    description:
+      - Finds the declaration and its doc comment with go/parser, appends
+        it to go_dest, then deletes it from go_src. A second run changes
+        nothing. Fails when go_func is in neither file.
+      - Imports do not move; just lint runs goimports, which fixes them.
+    options:
+      go_func:
+        type: str
+        required: true
+        description: The name, such as copyLoop, or Tree.WriteAt for a method.
+      go_src:
+        type: str
+        required: true
+        description: The Go file that holds the declaration now.
+      go_dest:
+        type: str
+        required: true
+        description: The Go file to append it to. It must exist.
