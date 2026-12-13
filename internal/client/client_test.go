@@ -85,3 +85,18 @@ func TestWSEvictBurstDoesNotBlockReplies(t *testing.T) {
 		t.Fatalf("Written = %d, want 7", res.Written)
 	}
 }
+
+func TestEvictQueueMarksCoalescedDuplicates(t *testing.T) {
+	q := newEvictQueue(8)
+	q.push(wire.Change{Parent: 1, Name: "f"})
+	q.push(wire.Change{Parent: 1, Name: "f"})
+	q.push(wire.Change{Parent: 1, Name: "g"})
+	first, ok := q.pop()
+	if !ok || first.Name != "f" || !first.Coalesced {
+		t.Fatalf("first = %+v ok=%v, want coalesced f", first, ok)
+	}
+	second, ok := q.pop()
+	if !ok || second.Name != "g" || second.Coalesced {
+		t.Fatalf("second = %+v ok=%v, want uncoalesced g", second, ok)
+	}
+}

@@ -55,7 +55,7 @@ type evictQueue struct {
 	cap     int
 	resync  bool
 	order   []wire.Change
-	seen    map[wire.Change]struct{}
+	counts  map[wire.Change]int
 	wake    chan struct{}
 	done    chan struct{}
 	started bool
@@ -69,11 +69,11 @@ func newEvictQueue(capN int) *evictQueue {
 		capN = maxPendingEvicts
 	}
 	return &evictQueue{
-		cap:  capN,
-		seen: map[wire.Change]struct{}{},
-		wake: make(chan struct{}, 1),
-		done: make(chan struct{}),
-		out:  make(chan wire.Change, 32),
+		cap:    capN,
+		counts: map[wire.Change]int{},
+		wake:   make(chan struct{}, 1),
+		done:   make(chan struct{}),
+		out:    make(chan wire.Change, 32),
 	}
 }
 
@@ -108,21 +108,23 @@ func (q *evictQueue) enqueueLocked(ch wire.Change) {
 		q.collapseLocked()
 		return
 	}
-	if _, dup := q.seen[ch]; dup {
+	key := wire.Change{Parent: ch.Parent, Name: ch.Name}
+	if q.counts[key] > 0 {
+		q.counts[key]++
 		return
 	}
 	if len(q.order) >= q.cap {
 		q.collapseLocked()
 		return
 	}
-	q.order = append(q.order, ch)
-	q.seen[ch] = struct{}{}
+	q.order = append(q.order, key)
+	q.counts[key] = 1
 }
 
 func (q *evictQueue) collapseLocked() {
 	q.resync = true
 	q.order = nil
-	clear(q.seen)
+	clear(q.counts)
 }
 
 func (q *evictQueue) pop() (wire.Change, bool) {
@@ -140,7 +142,10 @@ func (q *evictQueue) pop() (wire.Change, bool) {
 	if len(q.order) == 0 {
 		q.order = nil
 	}
-	delete(q.seen, ch)
+	if q.counts[ch] > 1 {
+		ch.Coalesced = true
+	}
+	delete(q.counts, ch)
 	return ch, true
 }
 

@@ -25,10 +25,9 @@ type ownKey struct {
 }
 
 type blobEntry struct {
-	ino    uint64
-	parent uint64
-	name   string
-	data   []byte
+	ino   uint64
+	names []ownKey
+	data  []byte
 }
 
 type dirCacheEntry struct {
@@ -133,15 +132,31 @@ func (k *kernel) rememberBlob(gen, parent uint64, name string, ino uint64, data 
 		return
 	}
 	k.ensure()
-	k.dropBody(ino)
+	var prevNames []ownKey
+	if elem, ok := k.body[ino]; ok {
+		ent := elem.Value.(*blobEntry)
+		prevNames = ent.names
+		k.held -= len(ent.data)
+		k.bodyLRU.Remove(elem)
+		delete(k.body, ino)
+	}
 	for k.held+len(data) > limit && k.bodyLRU.Len() > 0 {
 		oldest := k.bodyLRU.Back().Value.(*blobEntry)
 		k.dropBody(oldest.ino)
 	}
 	if k.held+len(data) > limit {
+		for _, nk := range prevNames {
+			if names := k.who[nk.parent]; names != nil && names[nk.name] == ino {
+				delete(names, nk.name)
+			}
+		}
 		return
 	}
-	ent := &blobEntry{ino: ino, parent: parent, name: name, data: append([]byte(nil), data...)}
+	ent := &blobEntry{
+		ino:   ino,
+		names: appendOwnKey(prevNames, ownKey{parent, name}),
+		data:  append([]byte(nil), data...),
+	}
 	k.body[ino] = k.bodyLRU.PushFront(ent)
 	k.held += len(ent.data)
 	if k.who[parent] == nil {
@@ -199,6 +214,15 @@ func (k *kernel) ensure() {
 	}
 }
 
+func appendOwnKey(keys []ownKey, key ownKey) []ownKey {
+	for _, existing := range keys {
+		if existing == key {
+			return keys
+		}
+	}
+	return append(keys, key)
+}
+
 func (k *kernel) dropBody(ino uint64) {
 	elem, ok := k.body[ino]
 	if !ok {
@@ -208,10 +232,12 @@ func (k *kernel) dropBody(ino uint64) {
 	k.held -= len(ent.data)
 	k.bodyLRU.Remove(elem)
 	delete(k.body, ino)
-	if names := k.who[ent.parent]; names != nil && names[ent.name] == ino {
-		delete(names, ent.name)
-		if len(names) == 0 {
-			delete(k.who, ent.parent)
+	for _, nk := range ent.names {
+		if names := k.who[nk.parent]; names != nil && names[nk.name] == ino {
+			delete(names, nk.name)
+			if len(names) == 0 {
+				delete(k.who, nk.parent)
+			}
 		}
 	}
 }
@@ -329,6 +355,7 @@ func (k *kernel) resync() {
 	k.gen.Add(1)
 	k.body, k.bodyLRU, k.who = nil, nil, nil
 	k.dirs, k.dirLRU = nil, nil
+	k.ownN = nil
 	k.held, k.dirEntries = 0, 0
 	k.mu.Unlock()
 	for _, in := range inodes {
@@ -342,8 +369,14 @@ func (k *kernel) drop(ch wire.Change) {
 		return
 	}
 	k.forgetName(ch.Parent, ch.Name)
-	ours := k.take(ch.Parent, ch.Name)
+	var ours bool
+	if !ch.Coalesced {
+		ours = k.take(ch.Parent, ch.Name)
+	}
 	k.mu.Lock()
+	if ch.Coalesced {
+		delete(k.ownN, ownKey{ch.Parent, ch.Name})
+	}
 	k.dropDir(ch.Parent)
 	parent := k.byID[ch.Parent]
 	k.mu.Unlock()

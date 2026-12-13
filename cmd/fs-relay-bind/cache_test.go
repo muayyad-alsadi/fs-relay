@@ -229,3 +229,31 @@ func TestDirHandleContinuationEpochAndError(t *testing.T) {
 		t.Fatalf("released = %v, want [p3]", c.released)
 	}
 }
+
+func TestRememberBlobPreservesNameAcrossReplace(t *testing.T) {
+	k := newKernel()
+	gen := k.epoch()
+	k.rememberBlob(gen, 1, "b", 7, []byte("new-b"))
+	// Delayed prefetch of old name "a" for the same inode 7 must not erase "b".
+	k.rememberBlob(gen, 1, "a", 7, []byte("old-a"))
+	k.forgetName(1, "b")
+	if _, ok := k.blob(7, 0, 8); ok {
+		t.Fatal("blob 7 survived forgetName(1, b) after replacement under old name a")
+	}
+	k.mu.Lock()
+	left := len(k.who)
+	k.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("who map not cleaned up after eviction: %d entries left", left)
+	}
+}
+
+func TestDropCoalescedClearsOwnMarks(t *testing.T) {
+	k := newKernel()
+	k.own(1, "f")
+	k.own(1, "f")
+	k.drop(wire.Change{Parent: 1, Name: "f", Coalesced: true})
+	if k.take(1, "f") {
+		t.Fatal("residual ownN mark remained after coalesced drop")
+	}
+}

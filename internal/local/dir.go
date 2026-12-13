@@ -120,7 +120,7 @@ func readFitDir(t *Tree, ns string, ino uint64, maxEntries, maxBytes int) ([]wir
 	}
 	defer f.Close()
 	ents, _, used, more, err := readDirPage(t, f, ns, rel, nil, maxEntries, maxBytes)
-	if err != nil || more {
+	if err != nil || more || used > maxBytes {
 		return nil, 0, false
 	}
 	return ents, used, true

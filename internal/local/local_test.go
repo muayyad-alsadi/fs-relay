@@ -798,6 +798,17 @@ func TestReaddirsBudgetSkipsOversized(t *testing.T) {
 	}
 }
 
+func TestReadFitDirRejectsOverBudgetFirstEntry(t *testing.T) {
+	tr, root := newTree(t)
+	sub := call(t, tr, wire.Mkdir, wire.Params{Inode: 1, Name: "tiny"})
+	if err := os.WriteFile(filepath.Join(root, "demo", "tiny", strings.Repeat("x", 120)), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := readFitDir(tr, "demo", sub.Attr.Ino, 10, 64); ok {
+		t.Fatal("readFitDir accepted a directory whose first entry exceeded maxBytes")
+	}
+}
+
 func TestReadsPacksBeyondOld32Cap(t *testing.T) {
 	tr, root := newTree(t)
 	const count = 40

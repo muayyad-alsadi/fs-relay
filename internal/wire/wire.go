@@ -178,8 +178,9 @@ type Blob struct {
 // Change is one name another mount must drop from its kernel cache.
 // The zero Change is a resync: see IsResync.
 type Change struct {
-	Parent uint64
-	Name   string
+	Parent    uint64
+	Name      string
+	Coalesced bool
 }
 
 // IsResync reports a resync. A client emits it after its event stream
