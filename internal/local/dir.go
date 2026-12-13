@@ -7,6 +7,7 @@ import (
 	"syscall"
 
 	"fs-relay/internal/wire"
+
 	"golang.org/x/sys/unix"
 )
 
@@ -96,19 +97,6 @@ func listDir(t *Tree, p wire.Params) (wire.Result, error) {
 	return wire.Result{Entries: out}, nil
 }
 
-func unixStat(st *syscall.Stat_t) unix.Stat_t {
-	return unix.Stat_t{
-		Mode:  st.Mode,
-		Size:  st.Size,
-		Nlink: st.Nlink,
-		Uid:   st.Uid,
-		Gid:   st.Gid,
-		Atim:  unix.Timespec{Sec: st.Atim.Sec, Nsec: st.Atim.Nsec},
-		Mtim:  unix.Timespec{Sec: st.Mtim.Sec, Nsec: st.Mtim.Nsec},
-		Ctim:  unix.Timespec{Sec: st.Ctim.Sec, Nsec: st.Ctim.Nsec},
-	}
-}
-
 func childRel(parent, name string) string {
 	if parent == "" {
 		return name
@@ -129,7 +117,7 @@ func remove(ctx context.Context, t *Tree, p wire.Params, op string, fn func(stri
 		return wire.Result{}, err
 	}
 	return t.withW(func() (wire.Result, error) {
-		rel, abs, err := child(t, p.Namespace, p.Inode, p.Name)
+		rel, abs, err := childKey(t, p.Namespace, p.Inode, p.Name)
 		if err != nil {
 			return wire.Result{}, wrap(op, err)
 		}
@@ -145,11 +133,11 @@ func rename(ctx context.Context, t *Tree, p wire.Params) (wire.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return wire.Result{}, err
 	}
-	if p.Flags&^uint32(unix.RENAME_NOREPLACE) != 0 {
+	if p.Flags&^wire.RenameNoReplace != 0 {
 		return wire.Result{}, syscall.EINVAL
 	}
 	return t.withW(func() (wire.Result, error) {
-		oldRel, oldAbs, err := child(t, p.Namespace, p.Inode, p.Name)
+		oldRel, oldAbs, err := childKey(t, p.Namespace, p.Inode, p.Name)
 		if err != nil {
 			return wire.Result{}, wrap("rename", err)
 		}
@@ -160,8 +148,8 @@ func rename(ctx context.Context, t *Tree, p wire.Params) (wire.Result, error) {
 		if newRel == oldRel || strings.HasPrefix(newRel, oldRel+"/") {
 			return wire.Result{}, wrap("rename", syscall.EINVAL)
 		}
-		if err := unix.Renameat2(unix.AT_FDCWD, oldAbs, unix.AT_FDCWD, newAbs, uint(p.Flags)); err != nil {
-			return wire.Result{}, wrap("rename", err)
+		if err := renameAt(oldAbs, newAbs, p.Flags); err != nil {
+			return wire.Result{}, err
 		}
 		t.shift(p.Namespace, oldRel, newRel)
 		return wire.Result{}, nil

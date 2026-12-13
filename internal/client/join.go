@@ -115,18 +115,17 @@ func (c *Client) readJoin(ctx context.Context, body io.Reader, id string) (strin
 				return id, up, joinErr(fr.err)
 			}
 			stall.Reset(wire.Stall)
+			wasUp := up
 			id, up = c.saw(fr.line, id, up, rejoin)
+			if rejoin && up && !wasUp && !send(c.evicts, ctx.Done(), wire.Change{}) {
+				return id, up, ctx.Err()
+			}
 			if fr.line.Release != "" {
 				c.notifyRelease()
 				continue
 			}
-			if fr.line.Evict == nil {
-				continue
-			}
-			select {
-			case <-ctx.Done():
+			if fr.line.Evict != nil && !send(c.evicts, ctx.Done(), *fr.line.Evict) {
 				return id, up, ctx.Err()
-			case c.evicts <- *fr.line.Evict:
 			}
 		}
 	}

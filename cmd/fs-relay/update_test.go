@@ -1,19 +1,14 @@
 package main
 
 import (
-	"archive/tar"
 	"bytes"
-	"compress/gzip"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -95,22 +90,6 @@ func TestUpdateCheckCacheTTLAndFormat(t *testing.T) {
 	}
 }
 
-func makeReleaseTarGz(t *testing.T, files map[string][]byte) ([]byte, string) {
-	t.Helper()
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	tw := tar.NewWriter(gz)
-	for name, data := range files {
-		_ = tw.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(data))})
-		_, _ = tw.Write(data)
-	}
-	_ = tw.Close()
-	_ = gz.Close()
-	raw := buf.Bytes()
-	sum := sha256.Sum256(raw)
-	return raw, hex.EncodeToString(sum[:])
-}
-
 func newMockReleaseServer(t *testing.T, tarName string, tarBytes []byte, digest, checksumBody string) *httptest.Server {
 	t.Helper()
 	var srv *httptest.Server
@@ -141,8 +120,7 @@ func newMockReleaseServer(t *testing.T, tarName string, tarBytes []byte, digest,
 // TestSelfUpdateAtomicSwapAndChecksum verifies atomic binary replacement,
 // SHA-256 verification via asset digest and checksums.txt, and mismatch rejection.
 func TestSelfUpdateAtomicSwapAndChecksum(t *testing.T) {
-	tarName := "fs-relay-" + runtime.GOOS + "-" + runtime.GOARCH + ".tar.gz"
-	tarBytes, tarSum := makeReleaseTarGz(t, map[string][]byte{
+	tarName, tarBytes, tarSum := makeReleaseArchive(t, map[string][]byte{
 		"fs-relay":      []byte("new-fs-relay-binary"),
 		"fs-relay-bind": []byte("new-fs-relay-bind-binary"),
 	})

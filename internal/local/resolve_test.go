@@ -154,7 +154,7 @@ func TestResolveRejects(t *testing.T) {
 		{"nul", []string{"a\x00b"}},
 		{"one bad path fails the call", []string{"foo", "a//b"}},
 		{"too many components", []string{strings.Join(deep, "/")}},
-		{"too many distinct components over paths", distinctPaths(wire.MaxReads/2+1, 2)},
+		{"too many steps over paths", distinctPaths(wire.MaxReads/2+1, 2)},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -282,34 +282,27 @@ func BenchmarkResolve(b *testing.B) {
 	})
 }
 
-// TestResolveLimitCountsDistinct: duplicates cost nothing, and a prefix shared
-// by paths that sort apart is counted once.
-func TestResolveLimitCountsDistinct(t *testing.T) {
-	dups := make([]string, wire.MaxReads+1)
+// TestResolveLimitCountsSteps: the limit is MaxReads steps in all. A step is
+// one component of one path; a duplicate path counts again (docs/limits.md, L5).
+func TestResolveLimitCountsSteps(t *testing.T) {
+	dups := make([]string, wire.MaxReads)
 	for i := range dups {
 		dups[i] = "a"
 	}
-	interleaved := []string{"a", "a.b", "a/x"}
-	for i := range 29 {
-		interleaved = append(interleaved, fmt.Sprintf("z%02d", i))
-	}
+	shared := distinctPaths(wire.MaxReads/2, 2)
 	tests := []struct {
 		name  string
 		paths []string
 		ok    bool
 	}{
-		{"duplicates of one path", dups, true},
-		{"prefix shared across byte order", interleaved, true},
-		{"one more distinct prefix", append(slices.Clone(interleaved), "z29"), false},
-		{"raw count over the decode bound", make([]string, wire.MaxPathVector+1), false},
+		{"steps at the limit", dups, true},
+		{"one duplicate over the limit", append(slices.Clone(dups), "a"), false},
+		{"two-step paths at the limit", shared, true},
+		{"a shared prefix still counts per path", []string{"a/b", "a/c", strings.Repeat("x/", wire.MaxReads-5) + "y"}, true},
+		{"one step over the limit", []string{"a/b", "a/c", strings.Repeat("x/", wire.MaxReads-4) + "y"}, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if len(tc.paths) > wire.MaxPathVector {
-				for i := range tc.paths {
-					tc.paths[i] = "a"
-				}
-			}
 			tr, _ := resolveFixture(t)
 			if tc.ok {
 				call(t, tr, wire.Resolve, wire.Params{Paths: tc.paths})

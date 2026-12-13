@@ -288,6 +288,15 @@ func putChange(b *flatbuffers.Builder, c *Change) flatbuffers.UOffsetT {
 	return FbChangeEnd(b)
 }
 
+// recoverMalformed turns a panic from reading a malformed message into
+// ErrParams. The FlatBuffers Go runtime does not check offsets, so a cut or
+// corrupt message would otherwise read past the end of its buffer.
+func recoverMalformed(err *error) {
+	if recover() != nil {
+		*err = fmt.Errorf("flatbuffer: malformed message: %w", ErrParams)
+	}
+}
+
 func fbRoot(buf []byte) (*FbEnvelope, error) {
 	if !flatbuffers.BufferHasIdentifier(buf, fbID) {
 		return nil, fmt.Errorf("flatbuffer: %w", ErrParams)
@@ -295,7 +304,8 @@ func fbRoot(buf []byte) (*FbEnvelope, error) {
 	return GetRootAsFbEnvelope(buf, 0), nil
 }
 
-func decodeFBRequest(buf []byte) (Request, error) {
+func decodeFBRequest(buf []byte) (_ Request, err error) {
+	defer recoverMalformed(&err)
 	env, err := fbRoot(buf)
 	if err != nil {
 		return Request{}, err
@@ -380,7 +390,8 @@ func uint64sFrom(n int, at func(int) uint64) []uint64 {
 	return out
 }
 
-func decodeFBReply(buf []byte) (Reply, error) {
+func decodeFBReply(buf []byte) (_ Reply, err error) {
+	defer recoverMalformed(&err)
 	env, err := fbRoot(buf)
 	if err != nil {
 		return Reply{}, err
@@ -518,7 +529,8 @@ func statFrom(s *FbFSStat) FSStat {
 	return FSStat{Blocks: s.Blocks(), Bfree: s.Bfree(), Bavail: s.Bavail(), Files: s.Files(), Ffree: s.Ffree(), Bsize: s.Bsize(), NameLen: s.Namelen(), Frsize: s.Frsize()}
 }
 
-func decodeFBPub(buf []byte) (Pub, error) {
+func decodeFBPub(buf []byte) (_ Pub, err error) {
+	defer recoverMalformed(&err)
 	env, err := fbRoot(buf)
 	if err != nil {
 		return Pub{}, err

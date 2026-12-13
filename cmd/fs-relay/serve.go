@@ -116,7 +116,7 @@ func writeCall(w http.ResponseWriter, res wire.Result, err error) {
 	}
 	var n syscall.Errno
 	if errors.As(err, &n) && n != 0 {
-		b, merr := wire.MarshalCallError(wire.Error{Code: uint32(n), Message: n.Error()})
+		b, merr := wire.MarshalCallError(wire.Error{Code: wire.ErrnoToWire(n), Message: n.Error()})
 		if merr != nil {
 			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 			return

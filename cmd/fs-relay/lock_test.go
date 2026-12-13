@@ -80,7 +80,7 @@ func TestPostSetlkwReturnsEAGAINAndReleaseWakesClient(t *testing.T) {
 	started := time.Now()
 	_, err := b.Call(ctx, wire.Setlkw, pb)
 	var werr *wire.Error
-	if !errors.As(err, &werr) || werr.Code != uint32(syscall.EAGAIN) {
+	if !errors.As(err, &werr) || werr.Code != wire.ErrnoToWire(syscall.EAGAIN) {
 		t.Fatalf("setlkw: %v", err)
 	}
 	if time.Since(started) > time.Second {
@@ -141,7 +141,7 @@ func TestWebsocketSetlkwReturnsEAGAINAndReleaseArrives(t *testing.T) {
 		t.Fatalf("reply: %v", err)
 	}
 	reply, err := wire.DecodeReply(data)
-	if err != nil || reply.Err == nil || reply.Err.Code != uint32(syscall.EAGAIN) {
+	if err != nil || reply.Err == nil || reply.Err.Code != wire.ErrnoToWire(syscall.EAGAIN) {
 		t.Fatalf("reply %+v err %v", reply, err)
 	}
 
@@ -273,7 +273,7 @@ func TestThreeWaitersWakeOnSuccessiveUnlocks(t *testing.T) {
 	}{{b, pb}, {c, pc}} {
 		_, err := tc.cl.Call(ctx, wire.Setlkw, tc.p)
 		var werr *wire.Error
-		if !errors.As(err, &werr) || werr.Code != uint32(syscall.EAGAIN) {
+		if !errors.As(err, &werr) || werr.Code != wire.ErrnoToWire(syscall.EAGAIN) {
 			t.Fatalf("initial setlkw: %v", err)
 		}
 	}
@@ -352,7 +352,7 @@ func TestConcurrentSetlkwAndUnlockNeverMissesRelease(t *testing.T) {
 		}
 		if err != nil {
 			var werr *wire.Error
-			if !errors.As(err, &werr) || werr.Code != uint32(syscall.EAGAIN) {
+			if !errors.As(err, &werr) || werr.Code != wire.ErrnoToWire(syscall.EAGAIN) {
 				t.Fatalf("iter %d setlkw B: %v", i, err)
 			}
 			select {

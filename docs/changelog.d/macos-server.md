@@ -1,0 +1,14 @@
+### Added
+
+- `fs-relay`, the server, now runs on macOS, on Apple silicon and Intel.
+  It is in `fs-relay-macos-universal.zip` with `fs-relay-bind`, and it
+  needs no macFUSE. Linux and Mac mounts can use it.
+- On a Mac disk that ignores letter case or the Unicode form of names,
+  each file has one identity for every mount, whatever spelling is used.
+- `fs-relay update` on a Mac installs from the universal zip.
+
+### Fixed
+
+- A Mac mount now sends file open and rename options in the form the
+  server expects. Before, the server could read a Mac option as a
+  different one: for example, "create" as "truncate".

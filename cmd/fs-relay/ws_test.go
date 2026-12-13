@@ -45,7 +45,7 @@ func TestWSMkdir(t *testing.T) {
 
 	_, err = sock.Call(context.Background(), wire.Lookup, wire.Params{Inode: 1, Name: "missing"})
 	var werr *wire.Error
-	if !errors.As(err, &werr) || werr.Code != uint32(syscall.ENOENT) {
+	if !errors.As(err, &werr) || werr.Code != wire.ErrnoToWire(syscall.ENOENT) {
 		t.Fatalf("%v", err)
 	}
 	_, err = sock.Call(context.Background(), "nope", wire.Params{Inode: 1})

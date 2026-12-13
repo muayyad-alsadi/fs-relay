@@ -29,86 +29,124 @@ func main() {
 	}
 }
 
-func run() error {
+// bindFlags holds the command line of fs-relay-bind.
+type bindFlags struct {
+	url, ns, token, tokenFile              string
+	post, useWS, allowOther, useRaw, debug bool
+	forceExisting, showVersion, doUpdate   bool
+}
+
+func newBindFlags() (*flag.FlagSet, *bindFlags) {
 	flags := flag.NewFlagSet("fs-relay-bind", flag.ContinueOnError)
-	url := flags.String("url", "http://127.0.0.1:8080", "fs-relay base URL")
-	ns := flags.String("ns", "default", "namespace")
-	post := flags.Bool("post", false, "send each operation as its own POST")
-	useWS := flags.Bool("ws", false, "one connection for the mount (the default)")
-	allowOther := flags.Bool("allow-other", false, "allow other users to access the mount")
-	useRaw := flags.Bool("raw", true, "carry large reads and writes on a separate connection")
-	debug := flags.Bool("debug", false, "enable FUSE debug logging")
-	forceExisting := flags.Bool("force-existing-mnt", false, "mount over a non-empty directory")
-	token := flags.String("token", "", "secret printed by fs-relay")
-	tokenFile := flags.String("token-file", "", "read the secret from this file (mode 600)")
-	showVersion := flags.Bool("version", false, "print the version and exit")
-	doUpdate := flags.Bool("update", false, "upgrade fs-relay and fs-relay-bind to the latest release")
+	f := &bindFlags{}
+	flags.StringVar(&f.url, "url", "http://127.0.0.1:8080", "fs-relay base URL")
+	flags.StringVar(&f.ns, "ns", "default", "namespace")
+	flags.BoolVar(&f.post, "post", false, "send each operation as its own POST")
+	flags.BoolVar(&f.useWS, "ws", false, "one connection for the mount (the default)")
+	flags.BoolVar(&f.allowOther, "allow-other", false, "allow other users to access the mount")
+	flags.BoolVar(&f.useRaw, "raw", true, "carry large reads and writes on a separate connection")
+	flags.BoolVar(&f.debug, "debug", false, "enable FUSE debug logging")
+	flags.BoolVar(&f.forceExisting, "force-existing-mnt", false, "mount over a non-empty directory")
+	flags.StringVar(&f.token, "token", "", "secret printed by fs-relay")
+	flags.StringVar(&f.tokenFile, "token-file", "", "read the secret from this file (mode 600)")
+	flags.BoolVar(&f.showVersion, "version", false, "print the version and exit")
+	flags.BoolVar(&f.doUpdate, "update", false, "upgrade fs-relay and fs-relay-bind to the latest release")
 	flags.SetOutput(os.Stderr)
 	flags.Usage = func() {}
+	return flags, f
+}
+
+func run() error {
+	flags, f := newBindFlags()
 	if err := flags.Parse(os.Args[1:]); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			fmt.Print(usageText(flags))
-			return nil
-		}
-		fmt.Fprint(os.Stderr, usageText(flags))
-		return errUsage
+		return parseError(flags, err)
 	}
-	if done, err := dispatchBindCLI(flags, *showVersion, *doUpdate); done || err != nil {
+	if done, err := dispatchBindCLI(flags, f.showVersion, f.doUpdate); done || err != nil {
 		return err
 	}
+	mnt, err := checkMountArgs(flags, f)
+	if err != nil {
+		return err
+	}
+	tk, err := tokenFromFlags(setFlags(flags), f.token, f.tokenFile)
+	if err != nil {
+		return err
+	}
+	return mountAndWait(mnt, f, normalizeURL(f.url), tk)
+}
+
+// parseError prints the usage for a bad command line. -help is not an error.
+func parseError(flags *flag.FlagSet, err error) error {
+	if errors.Is(err, flag.ErrHelp) {
+		fmt.Print(usageText(flags))
+		return nil
+	}
+	fmt.Fprint(os.Stderr, usageText(flags))
+	return errUsage
+}
+
+// checkMountArgs validates the mountpoint, the transport flags and the
+// namespace, and returns the mountpoint.
+func checkMountArgs(flags *flag.FlagSet, f *bindFlags) (string, error) {
 	mnt, bad, err := mountArg(flags)
 	if err != nil {
 		if bad != "" {
 			fmt.Fprintf(os.Stderr, "flags must come before the mountpoint: %s\n", bad)
 		}
 		fmt.Fprint(os.Stderr, usageText(flags))
-		return err
+		return "", err
 	}
-	if *post && *useWS {
-		return fmt.Errorf("pass -post or -ws, not both")
+	if f.post && f.useWS {
+		return "", fmt.Errorf("pass -post or -ws, not both")
 	}
-	if err := checkMountpoint(mnt, *forceExisting); err != nil {
-		return err
+	if err := checkMountpoint(mnt, f.forceExisting); err != nil {
+		return "", err
 	}
-	if err := wire.CheckNS(*ns); err != nil {
-		return fmt.Errorf("namespace: %w", err)
+	if err := wire.CheckNS(f.ns); err != nil {
+		return "", fmt.Errorf("namespace: %w", err)
 	}
-	base := normalizeURL(*url)
-	var tokenSet, fileSet bool
-	flags.Visit(func(f *flag.Flag) {
-		switch f.Name {
-		case "token":
-			tokenSet = true
-		case "token-file":
-			fileSet = true
-		}
-	})
-	if tokenSet && fileSet {
-		return fmt.Errorf("pass -token or -token-file, not both")
+	return mnt, nil
+}
+
+// setFlags returns the names of the flags given on the command line.
+func setFlags(flags *flag.FlagSet) map[string]bool {
+	set := map[string]bool{}
+	flags.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	return set
+}
+
+// tokenFromFlags requires exactly one of -token and -token-file, with a
+// value, and returns the secret.
+func tokenFromFlags(set map[string]bool, token, tokenFile string) (string, error) {
+	switch {
+	case set["token"] && set["token-file"]:
+		return "", fmt.Errorf("pass -token or -token-file, not both")
+	case set["token"] && token == "":
+		return "", fmt.Errorf("pass a value for -token, or use -token-file")
+	case set["token-file"] && tokenFile == "":
+		return "", fmt.Errorf("pass a path for -token-file")
+	case !set["token"] && !set["token-file"]:
+		return "", fmt.Errorf("pass -token or -token-file")
 	}
-	if tokenSet && *token == "" {
-		return fmt.Errorf("pass a value for -token, or use -token-file")
+	return resolveToken(token, tokenFile)
+}
+
+// transport returns how the mount talks to the server, and its name for the log.
+func transport(post bool) (func(string, string, string) (caller, <-chan wire.Change, func(), error), string) {
+	if post {
+		return openHTTP, "HTTP POST"
 	}
-	if fileSet && *tokenFile == "" {
-		return fmt.Errorf("pass a path for -token-file")
-	}
-	if !tokenSet && !fileSet {
-		return fmt.Errorf("pass -token or -token-file")
-	}
-	tk, err := resolveToken(*token, *tokenFile)
-	if err != nil {
-		return err
-	}
-	open := openSocket
-	mode := "websocket"
-	if *post {
-		open = openHTTP
-		mode = "HTTP POST"
-	}
+	return openSocket, "websocket"
+}
+
+// mountAndWait connects, mounts, and serves until the mount ends or a
+// signal arrives.
+func mountAndWait(mnt string, f *bindFlags, base, tk string) error {
+	open, mode := transport(f.post)
 	if err := preflight(); err != nil {
 		return err
 	}
-	c, events, stop, err := open(base, *ns, tk)
+	c, events, stop, err := open(base, f.ns, tk)
 	if err != nil {
 		return err
 	}
@@ -118,17 +156,17 @@ func run() error {
 	defer cancel()
 	go k.loop(ctx, events)
 	root := newRoot(c, k)
-	defer attachRaw(root, base, *ns, tk, *useRaw)()
-	server, err := fs.Mount(flags.Arg(0), root, mountOptions(*allowOther, *debug, *ns))
+	defer attachRaw(root, base, f.ns, tk, f.useRaw)()
+	server, err := fs.Mount(mnt, root, mountOptions(f.allowOther, f.debug, f.ns))
 	if err != nil {
 		return mountError(err)
 	}
 	afterMount(server)
-	log.Printf("fs-relay-bind: mounted on %s, namespace %s, %s, %s", flags.Arg(0), *ns, mode, base)
+	log.Printf("fs-relay-bind: mounted on %s, namespace %s, %s, %s", mnt, f.ns, mode, base)
 	sigc := make(chan os.Signal, 2)
 	signal.Notify(sigc, syscall.SIGINT, syscall.SIGTERM)
 	defer signal.Stop(sigc)
-	return waitMount(flags.Arg(0), server, lazyUnmount, sigc, 2*time.Second)
+	return waitMount(mnt, server, lazyUnmount, sigc, 2*time.Second)
 }
 
 func attachRaw(root *node, url, ns, token string, on bool) func() {
