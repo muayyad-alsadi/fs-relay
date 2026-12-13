@@ -60,6 +60,9 @@ func applyTimesFH(fd int, p wire.Params) error {
 	if !ok {
 		return nil
 	}
+	if at.Nsec == utimeNow && mt.Nsec == utimeNow {
+		return unix.Futimes(fd, nil)
+	}
 	al := unix.Attrlist{Bitmapcount: unix.ATTR_BIT_MAP_COUNT}
 	var ts [2]unix.Timespec
 	n := 0
