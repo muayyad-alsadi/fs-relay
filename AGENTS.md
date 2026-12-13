@@ -28,134 +28,103 @@ RFC 2119 and RFC 8174. When you depart from a SHOULD, say so and why in the PR.
     blocked, with the reason. A search that reads a pipe
     (`cmd | grep x`) passes. All configs call one script,
     `.agents/hooks/ripwire-first.py`; change the rule only there.
-- Agents SHOULD act (edit files, download, unarchive, call APIs) by
-  running `.agents/ap.py <<'YML'` with Ansible tasks on stdin. When you
-  act in another way, say why in your report. This covers new files
-  (`copy` with `content`), deletes (`file: state: absent`), and every
-  edit you would make with `Write`, `Edit`, `sed`, `rm`, or a Python
-  heredoc.
-  A delete MUST be `file: {path: P, state: absent}`, never `rm -rf`:
-  the agent's safety check can block `rm -rf` on a path it cannot
-  read, such as a path in a variable.
-  - It is idempotent: a second run reports `Changed 0`.
-  - One batch can loop, find, edit, and report.
-  - Put many tasks in one batch: one round trip.
-  - Optionally pass `--check --diff` to preview.
-  - One Bash call can run the batch with `--check --diff`, and then
-    without it. The apply then runs before you read the diff.
-  - After a batch that edits files, SHOULD run it again with `--check`
-    in the same call (see the second example). It MUST report
-    `Changed 0`; a task that still changes would edit again on each
-    run.
-  - `just roles` lists the roles in `.agents/roles` and their vars.
-  - Common modules: `replace`, `lineinfile`, `blockinfile` (with
-    `insertafter`), `copy` (with `content` in Jinja2, including
-    `from_json` and `to_nice_json`), `community.general.xml` (with
-    `xpath`), `community.general.ini_file`, `debug`, and `slurp`.
-  - SHOULD write every multi-line value as `|2`. Indent its text 2
-    columns past its key; the file gets it at the key's column. Do
-    not add `-` or `+`, and do not use `>`, unless the file must not
-    end in a newline.
-  - With `replace`, SHOULD match whole lines: end the regexp with
-    `\n`, so the `|2` block (which ends in one `\n`) puts the line
-    end back. To change text inside one line, use a quoted one-line
-    string, not a block.
-  - Task keywords: `when`, `register`, `loop`, `check_mode`,
-    `changed_when`, `failed_when`.
-  - SHOULD validate edits (when possible) with the likes of `validate: 'python3 -m json.tool %s'`, `validate: 'jq -e . %s >/dev/null'`, `validate: 'xmllint --noout %s'`, ...
-  - At the end, SHOULD have an `assert` task with a list of `that`
-    and a `fail_msg`. Assert the joint between old and new text, not
-    only the new text: `is search('new last line\n  next old line')`.
-  - Literal text MUST NOT go inline in a batch. Literal text is code,
-    or any text with `\`, `{{`, `{%`, `{#`, `$`, a backtick, a tab, or
-    a quote. Inline, it passes through YAML, Jinja2, and a regexp, and
-    each of them can change it. Do this instead (see the example):
-    - MUST write the new text to a file with a quoted heredoc:
-      `cat > "$d/1.new" <<'AP_TEXT_END'`. The tag MUST NOT be a line
-      of the text: never `EOF` or `YML`. Use `AP_TEXT_END2` when the
-      text shows this rule.
-    - MUST cut the old text from the file, and MUST NOT type it again:
-      `sed -n '12,20p' FILE > "$d/1.old"`.
-    - MUST use `printf` for text without a final newline, or with CRLF:
-      `printf '%s' 'text' > "$d/1.new"`. A delete: `: > "$d/1.new"`.
-    - MUST pass the folder with `ap.py -e "d=$d"`, and MUST keep the
-      batch tag quoted (`<<'YML'`). After the last run, MUST remove
-      the folder with `ap.py`, not `rm -rf` (see the example).
-    - MUST change text with the `text_replace` role, and MUST make a
-      new file with `copy: {src: '{{ d }}/f', dest: PATH}`. MUST NOT
-      put literal text in `replace:`, `content:`, `block:`, or `line:`.
-    - Your tool call turns `\uXXXX` into its character. MUST write that
-      text with `printf '\134u00e9'`.
-  - Inline values are allowed only for short text without those
-    characters: a regexp pattern, a key, a version number.
-  - Details: [ansible.md](docs/agents/ansible.md).
+- Agents SHOULD act (new files, edits, refactors, deletes, downloads) by
+  batching tasks into one `.agents/ap.py --verify <<'YML'` call. When you
+  act in another way, say why in your report. See
+  [docs/agents/ansible.md](docs/agents/ansible.md) for details and `just
+  roles` for available roles.
+  - **One round trip:** put all related edits, deletes, validations, and
+    assertions in one batch. `--verify` applies once and reruns `--check`
+    in the same process (fails if `--check` still changes anything).
+  - **Safe deletes:** MUST use `file: {path: P, state: absent}`, never
+    `rm -rf`.
+  - **Literal Go edits:** prefer `text_replace` (`old_text`/`new_text` with
+    `!unsafe` for short edits; `old`/`new` files + `--cleanup "$d"` for
+    large blocks). It handles Go `{ }`, tabs, and backticks byte for byte,
+    fails loudly on 0 or 2+ matches, and is idempotent.
+  - **Go refactors:** use `go_move` (move decls between files),
+    `go_refactor` (`rename`, `extract`, `extract_method`, `extract_var` /
+    `extract_const` via `lines`+`expr`, `inline`,
+    `remove_unused_param`, `invert_if`, `fill_struct`, `fill_switch`,
+    `imports`, `modernize`, `fix_all`), and `go_restructure` (`gofmt -r`
+    or `rsc.io/rf` `script`).
+  - **Validate & assert:** use `validate:` (`gofmt -e %s`,
+    `python3 -m json.tool %s`, or `xmllint --noout %s`) where supported.
+    End each batch with an `assert` (`when: not ansible_check_mode`)
+    checking what changed and what was skipped.
 
 ```bash
-# literal text goes in files; the quoted tag keeps every byte
-d=$(mktemp -d)
-cat > "$d/1.old" <<'AP_TEXT_END'
-	return err
-AP_TEXT_END
-cat > "$d/1.new" <<'AP_TEXT_END'
-	return fmt.Errorf("open: %w", err)
-AP_TEXT_END
-.agents/ap.py -e "d=$d" <<'YML'
-# set a key: replace the line, or add it
-- lineinfile: {path: .env, regexp: '^PORT=', line: 'PORT=8080'}
-# one line for each item; make the file if it is missing
-- lineinfile: {path: .gitignore, line: '{{ item }}', create: true}
-  loop: [/dist/, '*.log', .env]
-# add a block at the end; a second run replaces it, not adds it
-- blockinfile:
-    path: README.md
-    marker: '<!-- {mark} ap: license -->'
-    insertafter: EOF
-    block: |2
-      ## License
-
-      MIT
-# write a new file; force: false keeps a file that exists
+# Daily Go batch: create, edit, refactor, delete, and assert in one round trip
+.agents/ap.py --verify <<'YML'
 - copy:
-    dest: docs/notes.md
+    dest: internal/local/notes.go
     force: false
-    content: |2
-      # Notes
+    validate: 'gofmt -e %s'
+    content: !unsafe |2
+      package local
 
-      Port: 8080.
-# replace literal text, byte for byte: no escapes, no regexp
+      const defaultPort = 8080
+  register: created
 - include_role: {name: text_replace}
   vars:
     edits:
-      - {path: cmd/fs-relay/main.go, old: '{{ d }}/1.old', new: '{{ d }}/1.new'}
-# move Go functions by name with the go_move role (`just roles`)
+      - path: cmd/fs-relay/main.go
+        old_text: !unsafe "\treturn err\n"
+        new_text: !unsafe "\treturn fmt.Errorf(\"open: %w\", err)\n"
+- lineinfile: {path: .env, regexp: '^PORT=', line: 'PORT=8080', create: true}
+- blockinfile:
+    path: README.md
+    marker: '<!-- {mark} ap: notes -->'
+    insertafter: EOF
+    block: !unsafe |2
+      ## Notes
 - include_role: {name: go_move}
-  vars: {go_src: internal/local/file.go, go_dest: internal/local/file_linux.go}
-  loop: [copyLoop, spliceAll]
-  loop_control: {loop_var: go_func}
-# check the result; skip in --check, where files are not changed yet
+  vars: {go_src: internal/local/file.go, go_dest: internal/local/file_linux.go, go_func: copyLoop}
+- include_role: {name: go_refactor}
+  vars: {op: rename, path: internal/local/file.go, symbol: 'openFile:p', to: path}
+- include_role: {name: go_restructure}
+  vars: {pattern: !unsafe 'interface{}', goal: any, paths: [internal/local]}
+- file: {path: tmp/old.txt, state: absent}
+- debug: {msg: "skipped optional step"}
+  when: false
+  register: optional_step
 - assert:
     that:
-      - "'PORT=8080' in lookup('file', '.env')"
-      - "'## License' in lookup('file', 'README.md')"
+      - "created.changed or 'defaultPort = 8080' in lookup('file', 'internal/local/notes.go')"
       - "'open: %w' in lookup('file', 'cmd/fs-relay/main.go')"
-      - "'func copyLoop' in lookup('file', 'internal/local/file_linux.go')"
-    fail_msg: an edit did not land
+      - "optional_step is skipped"
+    fail_msg: batch result mismatch
   when: not ansible_check_mode
 YML
-.agents/ap.py -e "d=$d" <<<'- file: {path: "{{ d }}", state: absent}'
 ```
+
+  - **Secondary — Go braces `{ }`, escaping & mixing Ansible variables:**
+    single `{ }` in Go (`struct{}{}`, `interface{}`) is safe inside
+    `!unsafe`, while double `{{ }}` (Go templates like `{{ .Host }}`) is
+    Jinja2 unless guarded:
+    - Pure literal Go code (no Ansible vars): wrap with `!unsafe '...'` or
+      `!unsafe |2`. For `replace`, escape with `regex_escape` and double
+      backslashes.
+    - Ansible vars + literal `{{ }}`: never use `!unsafe`; use
+      `{% raw %}...{% endraw %}` (short) or `template` with
+      `variable_start_string: '[['` / `variable_end_string: ']]'`.
 
 ```bash
-# keep the batch in $t, apply it, then rerun it with --check: the rerun
-# writes nothing and MUST print "Changed 0"
-t=$(cat <<'YML'
-- lineinfile: {path: .env, regexp: '^PORT=', line: 'PORT=8080'}
-- lineinfile: {path: .gitignore, line: .env, create: true}
+.agents/ap.py --verify -e "port=8080" <<'YML'
+- lineinfile:
+    path: config.tmpl
+    search_string: !unsafe 'host={{ .Host }}'
+    line: "host={% raw %}{{ .Host }}{% endraw %}:{{ port }}"
+- replace:
+    path: cmd/fs-relay/main.go
+    regexp: '{{ old | regex_escape }}'
+    replace: '{{ new.replace("\\", "\\\\") }}'
+    validate: 'gofmt -e %s'
+  vars:
+    old: !unsafe 'fmt.Printf("host={{ .Host }}\n")'
+    new: !unsafe 'fmt.Printf("addr={{ .Host }}\n")'
 YML
-)
-.agents/ap.py <<<"$t" && .agents/ap.py --check <<<"$t" | tail -1
 ```
-
 - Sila searches shared memory: lessons, fixes, and decisions from past
   sessions in this project and in other projects. When you are stuck on an
   error, or before you design a fix, you MUST search Sila first. Another Go

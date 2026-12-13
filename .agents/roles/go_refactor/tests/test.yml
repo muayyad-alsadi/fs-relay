@@ -1,0 +1,48 @@
+# Ansible smoke test for go_refactor (full coverage is in test_go_roles.py)
+- tempfile: {state: directory, suffix: go_refactor}
+  register: tmp
+- block:
+    - copy:
+        dest: '{{ tmp.path }}/go.mod'
+        content: |2
+          module example.com/smoke
+
+          go 1.24
+    - copy:
+        dest: '{{ tmp.path }}/a.go'
+        content: !unsafe |2
+          package smoke
+
+          func oldFn(x int) int { return x }
+          func useFn() int { return oldFn(1) }
+
+    - name: rename function twice; second run changes nothing
+      include_role: {name: go_refactor}
+      vars:
+        root: '{{ tmp.path }}'
+        op: rename
+        path: a.go
+        symbol: oldFn
+        to: newFn
+      loop: [1, 2]
+    - slurp: {src: '{{ tmp.path }}/a.go'}
+      register: a_after
+    - assert:
+        that:
+          - "'func newFn(x int) int' in (a_after.content | b64decode)"
+          - "'return newFn(1)' in (a_after.content | b64decode)"
+          - not _go_refactor_cmd.changed
+        fail_msg: "go_refactor smoke failed:\n{{ a_after.content | b64decode }}"
+
+    - name: invalid op fails spec validation
+      block:
+        - include_role: {name: go_refactor}
+          vars: {root: '{{ tmp.path }}', op: bad_op, path: a.go}
+        - set_fact: {spec_failed: false}
+      rescue:
+        - set_fact: {spec_failed: true}
+    - assert:
+        that: spec_failed
+        fail_msg: invalid op must fail
+  always:
+    - file: {path: '{{ tmp.path }}', state: absent}

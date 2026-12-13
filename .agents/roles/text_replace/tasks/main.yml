@@ -1,16 +1,14 @@
-# text_replace: see meta/argument_specs.yml. A script copies the text from
-# file to file as bytes, so it is never a YAML, Jinja2, or regexp value.
+# text_replace: see meta/argument_specs.yml.
 - name: replace text
   command:
-    argv:
-      - python3
-      - '{{ role_path }}/files/text_replace.py'
-      - '{{ _tr_edit.path }}'
-      - '{{ _tr_edit.old }}'
-      - '{{ _tr_edit.new }}'
-      - "{{ 'check' if ansible_check_mode else 'apply' }}"
-  loop: '{{ edits }}'
-  loop_control: {loop_var: _tr_edit, label: '{{ _tr_edit.path }}'}
+    argv: [python3, '{{ role_path }}/files/text_replace.py', '--batch']
+    stdin: >-
+      {{
+        {
+          'mode': 'check' if ansible_check_mode else 'apply',
+          'edits': edits,
+        } | to_json
+      }}
   register: _tr_run
-  changed_when: _tr_run.stdout == 'changed'
+  changed_when: (_tr_run.stdout | from_json).changed > 0
   check_mode: false

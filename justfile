@@ -124,6 +124,7 @@ roles-doc:
 test-agents:
     #!/usr/bin/env bash
     set -euo pipefail
+    for t in .agents/roles/*/tests/test_*.py; do python3 "$t"; done
     for t in .agents/roles/*/tests/test.yml; do
         out=$(.agents/ap.py < "$t" 2>&1) || { printf '%s\n' "$out"; echo "FAIL $t" >&2; exit 1; }
         echo "ok   $t"

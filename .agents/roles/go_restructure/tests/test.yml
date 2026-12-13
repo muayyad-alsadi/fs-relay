@@ -1,0 +1,34 @@
+# Ansible smoke test for go_restructure
+- tempfile: {state: directory, suffix: go_restructure}
+  register: tmp
+- block:
+    - copy:
+        dest: '{{ tmp.path }}/go.mod'
+        content: |2
+          module example.com/smoke
+
+          go 1.24
+    - copy:
+        dest: '{{ tmp.path }}/a.go'
+        content: !unsafe |2
+          package smoke
+
+          func box(v interface{}) any { return v }
+
+    - name: rewrite interface{} -> any twice; second run changes nothing
+      include_role: {name: go_restructure}
+      vars:
+        root: '{{ tmp.path }}'
+        pattern: !unsafe 'interface{}'
+        goal: any
+        paths: [a.go]
+      loop: [1, 2]
+    - slurp: {src: '{{ tmp.path }}/a.go'}
+      register: a_after
+    - assert:
+        that:
+          - "'func box(v any) any' in (a_after.content | b64decode)"
+          - not _go_restructure_cmd.changed
+        fail_msg: "go_restructure smoke failed:\n{{ a_after.content | b64decode }}"
+  always:
+    - file: {path: '{{ tmp.path }}', state: absent}
