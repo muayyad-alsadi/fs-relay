@@ -113,7 +113,7 @@ func (n *node) disownPlace(parent uint64, name string) {
 	n.k.disown(parent, name)
 }
 
-func (n *node) spawn(ctx context.Context, a wire.Attr, out *fuse.EntryOut) (*node, *fs.Inode) {
+func (n *node) spawn(ctx context.Context, gen uint64, a wire.Attr, out *fuse.EntryOut) (*node, *fs.Inode) {
 	ch := &node{c: n.c, k: n.k, r: n.r, ino: a.Ino, rawMin: n.rawMin, spliceMax: n.spliceMax, sf: n.sf}
 	mode := a.Mode & syscall.S_IFMT
 	ino := n.NewInode(ctx, ch, fs.StableAttr{Mode: mode, Ino: a.Ino})
@@ -121,17 +121,21 @@ func (n *node) spawn(ctx context.Context, a wire.Attr, out *fuse.EntryOut) (*nod
 	if !ok {
 		live = ch
 	}
-	live.remember(a)
+	live.remember(gen, a)
 	live.fill(&out.Attr, a)
 	return live, ino
 }
 
-func (n *node) remember(a wire.Attr) {
-	gen := n.k.epoch()
+func (n *node) remember(gen uint64, a wire.Attr) {
+	if gen != n.k.epoch() {
+		return
+	}
 	n.mu.Lock()
-	n.attr = a
-	n.known = true
-	n.gen = gen
+	if gen == n.k.epoch() {
+		n.attr = a
+		n.known = true
+		n.gen = gen
+	}
 	n.mu.Unlock()
 }
 
@@ -158,11 +162,12 @@ func (n *node) Getattr(ctx context.Context, f fs.FileHandle, out *fuse.AttrOut) 
 		n.fill(&out.Attr, a)
 		return 0
 	}
+	gen := n.k.epoch()
 	res, errno := n.call(ctx, wire.Getattr, wire.Params{})
 	if errno != 0 {
 		return errno
 	}
-	n.remember(*res.Attr)
+	n.remember(gen, *res.Attr)
 	n.fill(&out.Attr, *res.Attr)
 	return 0
 }
@@ -179,12 +184,13 @@ func (n *node) setattr(ctx context.Context, in *fuse.SetAttrIn, out *fuse.AttrOu
 		return errno
 	}
 	parent, name := n.ownPlace()
+	gen := n.k.epoch()
 	res, errno := n.call(ctx, wire.Setattr, setattrParams(in))
 	if errno != 0 {
 		n.disownPlace(parent, name)
 		return errno
 	}
-	n.remember(*res.Attr)
+	n.remember(gen, *res.Attr)
 	n.fill(&out.Attr, *res.Attr)
 	return 0
 }
@@ -198,11 +204,12 @@ func (n *node) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs
 			}
 		}
 	}
+	gen := n.k.epoch()
 	res, errno := n.call(ctx, wire.Lookup, wire.Params{Name: name})
 	if errno != 0 {
 		return nil, errno
 	}
-	_, ino := n.spawn(ctx, *res.Attr, out)
+	_, ino := n.spawn(ctx, gen, *res.Attr, out)
 	return ino, 0
 }
 
@@ -211,20 +218,22 @@ func (n *node) OpendirHandle(context.Context, uint32) (fs.FileHandle, uint32, sy
 }
 
 func (n *node) Mkdir(ctx context.Context, name string, mode uint32, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
+	gen := n.k.epoch()
 	res, errno := n.callName(ctx, wire.Mkdir, name, wire.Params{Name: name, Mode: mode})
 	if errno != 0 {
 		return nil, errno
 	}
-	_, ino := n.spawn(ctx, *res.Attr, out)
+	_, ino := n.spawn(ctx, gen, *res.Attr, out)
 	return ino, 0
 }
 
 func (n *node) Create(ctx context.Context, name string, flags, mode uint32, out *fuse.EntryOut) (*fs.Inode, fs.FileHandle, uint32, syscall.Errno) {
+	gen := n.k.epoch()
 	res, errno := n.callName(ctx, wire.Create, name, wire.Params{Name: name, Mode: mode, Flags: wire.OpenToWire(flags)})
 	if errno != 0 {
 		return nil, nil, 0, errno
 	}
-	ch, ino := n.spawn(ctx, *res.Attr, out)
+	ch, ino := n.spawn(ctx, gen, *res.Attr, out)
 	h := &handle{c: n.c, n: ch, fh: res.Fh, ino: ch.ino}
 	return ino, h, fuse.FOPEN_DIRECT_IO, 0
 }
@@ -251,11 +260,12 @@ func (n *node) Rename(ctx context.Context, name string, newParent fs.InodeEmbedd
 }
 
 func (n *node) Symlink(ctx context.Context, target, name string, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
+	gen := n.k.epoch()
 	res, errno := n.callName(ctx, wire.Symlink, name, wire.Params{Name: name, Target: target})
 	if errno != 0 {
 		return nil, errno
 	}
-	_, ino := n.spawn(ctx, *res.Attr, out)
+	_, ino := n.spawn(ctx, gen, *res.Attr, out)
 	return ino, 0
 }
 

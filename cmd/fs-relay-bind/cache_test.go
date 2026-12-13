@@ -67,11 +67,12 @@ func TestResyncDropsPrefetch(t *testing.T) {
 func TestResyncRefusesOlderFetch(t *testing.T) {
 	k := newKernel()
 	n := &node{k: k, ino: 5}
-	n.remember(wire.Attr{Ino: 5, Size: 1})
 	gen := k.epoch()
+	n.remember(gen, wire.Attr{Ino: 5, Size: 1})
 	k.drop(wire.Change{})
 	k.rememberBlob(gen, 1, "a", 7, []byte("old"))
 	k.rememberDir(gen, 4, []wire.Dirent{{Name: "a"}})
+	n.remember(gen, wire.Attr{Ino: 5, Size: 2})
 	if _, ok := k.blob(7, 0, 8); ok {
 		t.Fatal("a body fetched before the resync was kept")
 	}
@@ -80,5 +81,9 @@ func TestResyncRefusesOlderFetch(t *testing.T) {
 	}
 	if _, ok := n.cached(); ok {
 		t.Fatal("attributes learned before the resync were kept")
+	}
+	n.remember(k.epoch(), wire.Attr{Ino: 5, Size: 3})
+	if got, ok := n.cached(); !ok || got.Size != 3 {
+		t.Fatalf("after resync: cached %v %v, want size 3", got, ok)
 	}
 }

@@ -25,8 +25,12 @@ func checkRawErr(t *testing.T, op string, err, want error) {
 
 func TestDarwinRawReadWrite(t *testing.T) {
 	tr, _ := newTree(t)
-	file := call(t, tr, wire.Create, wire.Params{Inode: 1, Name: "a", Mode: 0o644, Flags: syscall.O_RDWR})
+	wfile := call(t, tr, wire.Create, wire.Params{Inode: 1, Name: "w", Mode: 0o644, Flags: syscall.O_RDWR})
+	rfile := call(t, tr, wire.Create, wire.Params{Inode: 1, Name: "r", Mode: 0o644, Flags: syscall.O_RDWR})
 	body := []byte("hello raw")
+	if n, err := tr.WriteAt(context.Background(), "demo", rfile.Fh, 2, body); err != nil || n != len(body) {
+		t.Fatalf("seed read fixture: %d %v", n, err)
+	}
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -36,27 +40,11 @@ func TestDarwinRawReadWrite(t *testing.T) {
 		wantErr error
 		anyErr  bool
 	}{
-		{"write/valid handle", func() error {
-			n, err := tr.WriteAt(context.Background(), "demo", file.Fh, 2, body)
-			if err == nil && n != len(body) {
-				t.Fatalf("write %d, want %d", n, len(body))
-			}
-			return err
-		}, nil, false},
-		{"write/invalid handle", func() error {
-			_, err := tr.WriteAt(context.Background(), "demo", 99, 2, body)
-			return err
-		}, nil, true},
-		{"write/canceled context", func() error {
-			_, err := tr.WriteAt(canceled, "demo", file.Fh, 2, body)
-			return err
-		}, context.Canceled, true},
-		{"read/by inode", func() error {
-			return checkDarwinRead(t, tr, context.Background(), file.Attr.Ino, 0, body)
-		}, nil, false},
-		{"read/by handle only", func() error {
-			return checkDarwinRead(t, tr, context.Background(), 0, file.Fh, body)
-		}, nil, false},
+		{"write/valid handle", func() error { return checkDarwinWrite(t, tr, context.Background(), wfile.Fh, body) }, nil, false},
+		{"write/invalid handle", func() error { _, err := tr.WriteAt(context.Background(), "demo", 99, 2, body); return err }, nil, true},
+		{"write/canceled context", func() error { _, err := tr.WriteAt(canceled, "demo", wfile.Fh, 2, body); return err }, context.Canceled, true},
+		{"read/by inode", func() error { return checkDarwinRead(t, tr, context.Background(), rfile.Attr.Ino, 0, body) }, nil, false},
+		{"read/by handle only", func() error { return checkDarwinRead(t, tr, context.Background(), 0, rfile.Fh, body) }, nil, false},
 		{"read/invalid handle", func() error {
 			_, err := tr.ReadAt(context.Background(), "demo", 0, 99, 2, make([]byte, 64))
 			return err
@@ -66,7 +54,7 @@ func TestDarwinRawReadWrite(t *testing.T) {
 			return err
 		}, nil, true},
 		{"read/canceled context", func() error {
-			_, err := tr.ReadAt(canceled, "demo", file.Attr.Ino, 0, 2, make([]byte, 64))
+			_, err := tr.ReadAt(canceled, "demo", rfile.Attr.Ino, 0, 2, make([]byte, 64))
 			return err
 		}, context.Canceled, true},
 	}
@@ -82,6 +70,15 @@ func TestDarwinRawReadWrite(t *testing.T) {
 			}
 		})
 	}
+}
+
+func checkDarwinWrite(t *testing.T, tr *Tree, ctx context.Context, fh uint64, body []byte) error {
+	t.Helper()
+	n, err := tr.WriteAt(ctx, "demo", fh, 2, body)
+	if err == nil && n != len(body) {
+		t.Fatalf("write %d, want %d", n, len(body))
+	}
+	return err
 }
 
 func checkDarwinRead(t *testing.T, tr *Tree, ctx context.Context, ino, fh uint64, want []byte) error {
@@ -106,7 +103,7 @@ func TestDarwinSetattrFHAfterRename(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := time.Date(2020, 5, 6, 7, 8, 9, 0, time.UTC).UnixNano()
+	want := time.Date(2020, 5, 6, 7, 8, 9, 123456789, time.UTC).UnixNano()
 	res := call(t, tr, wire.Setattr, wire.Params{
 		Inode: file.Attr.Ino,
 		Fh:    file.Fh,
@@ -115,6 +112,16 @@ func TestDarwinSetattrFHAfterRename(t *testing.T) {
 	})
 	if res.Attr.Mtime != want {
 		t.Fatalf("fh mtime %d, want %d", res.Attr.Mtime, want)
+	}
+	wantAt := time.Date(2021, 1, 2, 3, 4, 5, 987654321, time.UTC).UnixNano()
+	res = call(t, tr, wire.Setattr, wire.Params{
+		Inode: file.Attr.Ino,
+		Fh:    file.Fh,
+		Valid: wire.SetFH | wire.SetAtime,
+		Atime: wantAt,
+	})
+	if res.Attr.Mtime != want || res.Attr.Atime != wantAt {
+		t.Fatalf("atime-only setattr: mtime %d (want %d), atime %d (want %d)", res.Attr.Mtime, want, res.Attr.Atime, wantAt)
 	}
 	after, err := os.Stat(other)
 	if err != nil {
