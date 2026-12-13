@@ -3,6 +3,8 @@ package local
 import (
 	"strconv"
 
+	"fs-relay/internal/wire"
+
 	"golang.org/x/sys/unix"
 )
 
@@ -17,7 +19,7 @@ func fsNames(st *unix.Statfs_t) (nameLen, frsize uint32) {
 	return uint32(st.Namelen), uint32(st.Frsize)
 }
 
-// fdPath returns a path that names the open file fd.
-func fdPath(fd int) (string, error) {
-	return "/proc/self/fd/" + strconv.Itoa(fd), nil
+// applyTimesFH updates atime and mtime on the open descriptor fd.
+func applyTimesFH(fd int, p wire.Params) error {
+	return applyTimes("/proc/self/fd/"+strconv.Itoa(fd), p, 0)
 }

@@ -20,25 +20,47 @@ func TestRawReadToPipe(t *testing.T) {
 	if _, err := raw.ReadInto(context.Background(), file.Attr.Ino, 0, 0, make([]byte, len(body))); err != nil {
 		t.Fatal(err)
 	}
-	pipe, err := local.NewPipe(len(body) + wire.RawSpare)
-	if err != nil {
-		t.Fatal(err)
+	tests := []struct {
+		name    string
+		ino     uint64
+		wantErr bool
+	}{
+		{"full window", file.Attr.Ino, false},
+		{"unknown inode", 999999, true},
 	}
-	t.Cleanup(func() { pipe.Close() })
-	m, err := raw.ReadToPipe(context.Background(), file.Attr.Ino, 0, 0, len(body), pipe.WriteFd())
-	if err != nil || m != len(body) {
-		t.Fatalf("pipe read %d %v", m, err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pipe, err := local.NewPipe(len(body) + wire.RawSpare)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { pipe.Close() })
+			m, err := raw.ReadToPipe(context.Background(), tt.ino, 0, 0, len(body), pipe.WriteFd())
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("pipe read %d, want error", m)
+				}
+				return
+			}
+			if err != nil || m != len(body) {
+				t.Fatalf("pipe read %d %v", m, err)
+			}
+			if !bytes.Equal(drainPipe(t, pipe.ReadFd(), len(body)), body) {
+				t.Fatal("pipe mismatch")
+			}
+		})
 	}
-	got := make([]byte, len(body))
-	off := 0
-	for off < len(got) {
-		c, err := unix.Read(pipe.ReadFd(), got[off:])
+}
+
+func drainPipe(t *testing.T, fd, n int) []byte {
+	t.Helper()
+	got := make([]byte, n)
+	for off := 0; off < n; {
+		c, err := unix.Read(fd, got[off:])
 		if err != nil || c == 0 {
 			t.Fatalf("pipe body at %d %v", off, err)
 		}
 		off += c
 	}
-	if !bytes.Equal(got, body) {
-		t.Fatal("pipe mismatch")
-	}
+	return got
 }

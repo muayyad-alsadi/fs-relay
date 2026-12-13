@@ -242,11 +242,7 @@ func applyFH(fd int, p wire.Params) error {
 			return err
 		}
 	}
-	path, err := fdPath(fd)
-	if err != nil {
-		return err
-	}
-	return applyTimes(path, p, 0)
+	return applyTimesFH(fd, p)
 }
 
 func timePair(p wire.Params) (at, mt unix.Timespec, ok bool) {

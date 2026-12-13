@@ -121,3 +121,22 @@ func TestDarwinResolveKeysEveryName(t *testing.T) {
 		t.Fatalf("resolve %v, lookup %d", res.Inodes, want)
 	}
 }
+
+// Renaming over an existing entry with another case drops the replaced
+// entry's stored key and moves the source inode to the resulting name.
+func TestDarwinRenameOverOtherCase(t *testing.T) {
+	tr, dir := newTree(t)
+	insensitive(t, dir, "Dst", "dst")
+	if err := os.WriteFile(filepath.Join(dir, "demo", "src"), []byte("new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srcIno := ino(t, tr, "src")
+	dstIno := ino(t, tr, "Dst")
+	call(t, tr, wire.Rename, wire.Params{Inode: 1, Name: "src", NewInode: 1, NewName: "dst"})
+	if got := ino(t, tr, "dst"); got != srcIno {
+		t.Fatalf("dst inode %d, want src %d", got, srcIno)
+	}
+	if _, err := tr.Call(context.Background(), wire.Getattr, wire.Params{Namespace: "demo", Inode: dstIno}); err == nil {
+		t.Fatal("replaced destination inode still resolves")
+	}
+}

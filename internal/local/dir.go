@@ -148,10 +148,15 @@ func rename(ctx context.Context, t *Tree, p wire.Params) (wire.Result, error) {
 		if newRel == oldRel || strings.HasPrefix(newRel, oldRel+"/") {
 			return wire.Result{}, wrap("rename", syscall.EINVAL)
 		}
+		dstRel := storedRel(newRel, newAbs)
 		if err := renameAt(oldAbs, newAbs, p.Flags); err != nil {
 			return wire.Result{}, err
 		}
-		t.shift(p.Namespace, oldRel, newRel)
+		finalRel := storedRel(newRel, newAbs)
+		if dstRel != oldRel && dstRel != finalRel {
+			t.forget(p.Namespace, dstRel)
+		}
+		t.shift(p.Namespace, oldRel, finalRel)
 		return wire.Result{}, nil
 	})
 }

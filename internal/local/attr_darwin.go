@@ -3,7 +3,10 @@ package local
 import (
 	"runtime"
 	"sync"
+	"time"
 	"unsafe"
+
+	"fs-relay/internal/wire"
 
 	"golang.org/x/sys/unix"
 )
@@ -43,4 +46,38 @@ func fdPath(fd int) (string, error) {
 		return "", err
 	}
 	return unix.ByteSliceToString(buf[:]), nil
+}
+
+// applyTimesFH updates atime and mtime on the open descriptor fd.
+// macOS x/sys has no futimens, so this uses futimes (microsecond
+// precision) to stay bound to fd even if its pathname changes.
+func applyTimesFH(fd int, p wire.Params) error {
+	at, mt, ok := timePair(p)
+	if !ok {
+		return nil
+	}
+	if at.Nsec == utimeNow && mt.Nsec == utimeNow {
+		return unix.Futimes(fd, nil)
+	}
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return err
+	}
+	now := time.Now().UnixNano()
+	tv := []unix.Timeval{
+		resolveTimeval(at, st.Atim, now),
+		resolveTimeval(mt, st.Mtim, now),
+	}
+	return unix.Futimes(fd, tv)
+}
+
+func resolveTimeval(req, cur unix.Timespec, now int64) unix.Timeval {
+	switch req.Nsec {
+	case utimeNow:
+		return unix.NsecToTimeval(now)
+	case utimeOmit:
+		return unix.NsecToTimeval(cur.Nano())
+	default:
+		return unix.NsecToTimeval(req.Nano())
+	}
 }
