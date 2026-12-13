@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"testing"
 
 	"fs-relay/internal/wire"
@@ -85,5 +86,104 @@ func TestResyncRefusesOlderFetch(t *testing.T) {
 	n.remember(k.epoch(), wire.Attr{Ino: 5, Size: 3})
 	if got, ok := n.cached(); !ok || got.Size != 3 {
 		t.Fatalf("after resync: cached %v %v, want size 3", got, ok)
+	}
+}
+
+func TestBlobLRUEvictionAndWhoCleanup(t *testing.T) {
+	k := newKernel()
+	k.bodyCap = 6
+	k.rememberBlob(0, 1, "a", 10, []byte("aaa"))
+	k.rememberBlob(0, 1, "b", 11, []byte("bbb"))
+	// Touch "a" so "b" becomes least recently used.
+	if _, ok := k.blob(10, 0, 3); !ok {
+		t.Fatal("missing blob a")
+	}
+	k.rememberBlob(0, 1, "c", 12, []byte("ccc"))
+	if _, ok := k.blob(11, 0, 3); ok {
+		t.Fatal("expected LRU blob b to be evicted")
+	}
+	if _, ok := k.blob(10, 0, 3); !ok {
+		t.Fatal("expected promoted blob a to stay")
+	}
+	if _, ok := k.who[1]["b"]; ok {
+		t.Fatal("evicted blob b leaked in k.who")
+	}
+}
+
+func TestDirLRUEvictionAndEntryBudget(t *testing.T) {
+	k := newKernel()
+	k.dirCap = 2
+	k.dirEntryCap = 4
+	k.rememberDir(0, 10, []wire.Dirent{{Name: "a"}, {Name: "b"}})
+	k.rememberDir(0, 11, []wire.Dirent{{Name: "c"}, {Name: "d"}})
+	// Touch dir 10 so dir 11 is LRU.
+	if _, ok := k.dir(10); !ok {
+		t.Fatal("missing dir 10")
+	}
+	k.rememberDir(0, 12, []wire.Dirent{{Name: "e"}})
+	if _, ok := k.dir(11); ok {
+		t.Fatal("expected LRU dir 11 to be evicted")
+	}
+	if _, ok := k.dir(10); !ok {
+		t.Fatal("expected promoted dir 10 to stay")
+	}
+	// Entry budget: dir 10 was promoted above dir 12, so adding 3 entries evicts
+	// dir 12 (1) then dir 10 (2) to stay within dirEntryCap=4.
+	k.rememberDir(0, 13, []wire.Dirent{{Name: "x"}, {Name: "y"}, {Name: "z"}})
+	if _, ok := k.dir(10); ok {
+		t.Fatal("expected dir 10 evicted by entry budget")
+	}
+	if k.dirEntries != 3 {
+		t.Fatalf("dirEntries = %d, want 3", k.dirEntries)
+	}
+}
+
+type stubPageCaller struct {
+	pages    map[string]wire.Result
+	released []string
+}
+
+func (s *stubPageCaller) Releases() <-chan struct{} { return nil }
+
+func (s *stubPageCaller) Call(_ context.Context, method string, p wire.Params) (wire.Result, error) {
+	if method == wire.Releasedir {
+		s.released = append(s.released, p.Cursor)
+		return wire.Result{}, nil
+	}
+	return s.pages[p.Cursor], nil
+}
+
+func TestDirHandlePaginationAndEarlyRelease(t *testing.T) {
+	c := &stubPageCaller{pages: map[string]wire.Result{
+		"":   {Entries: []wire.Dirent{{Name: "a", Attr: wire.Attr{Ino: 2}}, {Name: "b", Attr: wire.Attr{Ino: 3}}}, Next: "p2"},
+		"p2": {Entries: []wire.Dirent{{Name: "c", Attr: wire.Attr{Ino: 4}}}, Next: ""},
+	}}
+	d := &dirHandle{c: c, ino: 1}
+	ctx := context.Background()
+	var got []string
+	for {
+		de, errno := d.Readdirent(ctx)
+		if errno != 0 {
+			t.Fatalf("Readdirent: %v", errno)
+		}
+		if de == nil {
+			break
+		}
+		got = append(got, de.Name)
+	}
+	if len(got) != 3 || got[0] != "a" || got[1] != "b" || got[2] != "c" {
+		t.Fatalf("entries = %v, want [a b c]", got)
+	}
+	// Seekdir(0) after paging reloads page 1, and early Releasedir closes cursor p2.
+	if errno := d.Seekdir(ctx, 0); errno != 0 {
+		t.Fatalf("Seekdir: %v", errno)
+	}
+	de, errno := d.Readdirent(ctx)
+	if errno != 0 || de == nil || de.Name != "a" {
+		t.Fatalf("after seek: %+v %v", de, errno)
+	}
+	d.Releasedir(ctx, 0)
+	if len(c.released) != 1 || c.released[0] != "p2" {
+		t.Fatalf("released cursors = %v, want [p2]", c.released)
 	}
 }

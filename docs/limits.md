@@ -15,45 +15,17 @@ three groups:
 `ROADMAP.md` has one entry for each limit that should change, under
 "Limits to revisit".
 
+## Risk direction
+
+Server responses are not a risk to the mount: the mount trusts its server
+(`MaxReply` only stops corrupt lengths). The risk runs the other way: one
+server serves many mounts, so client requests and client-driven server work
+(memory and open file descriptors) must be bounded ahead of time with
+cursors and budgets rather than failing after the fact.
+
 ## Undefined
 
-These need a fix. They are the reason this page exists. L1, L5 and L7 are
-fixed; see "Fixed" below.
-
-### L2. The batched listing (`readdirs`) under the reply cap
-
-- **Where:** `cmd/fs-relay-bind/prefetch.go` (`prefetchDirs`, `fetchDirs`)
-  and `internal/local/dir.go` (`readdirs`).
-- **What happens:** the mount asks for up to 32 child directories in one
-  call. It counts directories, not bytes. Since the L1 fix, a large reply no
-  longer drops the session, so this is only a memory question now: one batch
-  can be as large as 32 full listings.
-- **Status:** safe after L1. A byte budget per batch is still open.
-
-### L3. No size bound on a listing the server builds
-
-- **Where:** `internal/local/dir.go` (`listDir`).
-- **What happens:** the server reads the whole directory into one reply.
-  The mount asks for it, so this is the server's own memory, spent at the
-  request of a client. A directory of 10 million entries is a reply of about
-  700 MB. There is no paging and no budget.
-- **Why it matters:** this is where a real guard belongs, because the server
-  serves many mounts. A cap on the mount side (L1) cannot help, because the
-  server has already built the reply.
-
-### L4. The event queue on the mount can block the reader
-
-- **Where:** `internal/client/client.go` and `internal/client/ws.go`
-  (`evicts: make(chan wire.Change, 32)`); the consumer is `kernel.loop` in
-  `cmd/fs-relay-bind/cache.go`.
-- **What happens:** when 32 events are waiting, the reader stops until the
-  consumer takes one. Over the websocket, the reader also carries call
-  replies, so replies wait too. The consumer calls the kernel to drop cached
-  entries. If that kernel call waits on a FUSE request, and the request waits
-  on a reply behind the blocked reader, the mount stalls.
-- **Status:** not seen. The chain is possible from the code; it needs a test
-  with a burst of more than 32 changes during busy reads before calling it a
-  bug or ruling it out.
+None. L1–L5, L7, L8, L13, and L14 are fixed or planned; see below.
 
 ## Refused
 
@@ -76,16 +48,15 @@ rule is not visible to the client ahead of time.
 
 The client splits the work ahead of time. Nothing fails.
 
-### L8. Batch of small files (`reads`: `MaxReads` 32, `MaxPrefetch` 64 KiB)
+### L8. Batch of small files (`reads`: `MaxReadBatch` 256, `MaxPrefetch` 64 KiB, `MaxWrite` 1 MiB)
 
-- **Where:** `cmd/fs-relay-bind/prefetch.go` and `internal/local/file.go`.
-- **What happens:** the mount picks only files of at most 64 KiB and closes
-  a batch at 32 files or at `MaxWrite` bytes, whichever comes first. The
-  server checks the same rules. If a file grew since the listing, the server
-  stops adding blobs at `MaxWrite`. The missing files are read normally
-  later.
-- **Open point:** the 32 is a count, not a byte budget. Replacing it with a
-  byte budget is tuning, not a fix.
+- **Where:** `cmd/fs-relay-bind/prefetch.go`, `internal/local/file.go`, and
+  `internal/wire/wire.go`.
+- **What happens:** the mount picks regular files of at most 64 KiB and
+  closes a batch at 256 files or `MaxWrite` (1 MiB), whichever comes first.
+  The server checks the same rules and stops adding blobs at `MaxWrite`.
+  Skipped files are read normally later.
+- **Verdict:** planned on both ends. Tiny files pack up to 1 MiB per call.
 
 ### L9. One write (`MaxWrite`, 1 MiB)
 
@@ -120,23 +91,22 @@ The client splits the work ahead of time. Nothing fails.
   window.
 - **Verdict:** set by kernel pipe sizes. Not arbitrary.
 
-### L13. Namespace length (`MaxNamespace`, 64)
+### L13. Namespace length (`MaxNamespace`, 255)
 
 - **Where:** `internal/wire/wire.go` (`CheckNS`), checked by the mount at
   start and by the server on every request.
-- **What happens:** the mount refuses a long name before it connects, with
-  a message.
-- **Open point:** the number is a choice. A namespace is a directory name,
-  so the file system's name limit (255 bytes) is the real bound.
+- **What happens:** the mount refuses a name over 255 bytes before it
+  connects, matching the POSIX and APFS filesystem name limit (`NAME_MAX`).
+- **Verdict:** planned. Matches the host filesystem limit.
 
-### L14. Mount caches (`maxHeld` 64 MiB, `maxDirs` 8,192)
+### L14. Mount caches (`maxHeld` 64 MiB, `maxDirs` 8,192, `maxDirEntries` 100,000)
 
 - **Where:** `cmd/fs-relay-bind/cache.go`.
-- **What happens:** when full, the mount does not keep a new entry. The next
-  read of it goes to the server. Nothing fails.
-- **Open point:** there is no eviction. The first 8,192 directories stay and
-  later ones are never cached until something is dropped. A share of memory,
-  or a least-recently-used order, would fit better than a fixed count.
+- **What happens:** both the small-file body cache (`maxHeld` 64 MiB) and
+  the directory listing cache (`maxDirs` 8,192 and `maxDirEntries` 100,000)
+  evict least-recently-used entries when full, keeping the active working
+  set warm within a fixed memory budget.
+- **Verdict:** planned and bounded.
 
 ### L15. Error text kept from a failed reply (512 bytes)
 
@@ -169,6 +139,36 @@ duplicate path counts again. A client counts it before it sends: the
 slashes plus one, summed over the paths. A call within the rule never
 reaches the decode bounds (128 entries, 512 KiB), so the session never
 drops. A call over the rule gets `EINVAL`.
+
+### L2. Budgeted `readdirs` prefetch batches
+
+The server now enforces a total batch budget (`MaxReaddirsEntries` 2,048 and
+`MaxReaddirsBytes` 512 KiB) across each `readdirs` call, passing the
+remaining budget directly into `f.Readdir(remaining + 1)`. A child directory
+that does not fit completely is aborted in O(remaining) and omitted cleanly
+so the mount never caches a partial listing and instead reads it on demand
+through paged `readdir`.
+
+### L3. Cursor-paginated `readdir`
+
+`readdir` now paginates with opaque `Cursor` and `Next` tokens using
+incremental `f.Readdir(n)` bounded by `MaxDirPage` (2,048 entries) and
+`MaxDirPageBytes` (512 KiB). Small and exact-page directories close their fd
+immediately and finish in one round trip with `Next == ""` and zero server
+cursor state. Multi-page cursors live in a bounded per-tree table (cap
+1,024, 30 s idle TTL, isolated by `(namespace, inode, client)`) and close on
+the final page, on `releasedir` with `Cursor`, or on client disconnect. The
+mount keeps only the current page in `dirHandle` (O(page) memory on both
+ends) and skips speculative prefetch on multi-page directories.
+
+### L4. Non-blocking coalescing event queue on the mount
+
+`internal/client` now decouples the websocket and join readers from
+`kernel.loop` with a non-blocking coalescing queue (`evictQueue`, cap
+4,096). Duplicate `(Parent, Name)` evictions coalesce while queued, and an
+overflow above 4,096 collapses pending entries into a single resync. The
+websocket reader never blocks on evictions, so call replies cannot stall
+behind an eviction burst.
 
 ### L7. Lost events on the server (`pubQueue`, 64)
 

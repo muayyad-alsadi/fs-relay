@@ -1093,8 +1093,16 @@ func (rcv *FbParams) MutateWithParents(n bool) bool {
 	return rcv._tab.MutateBoolSlot(56, n)
 }
 
+func (rcv *FbParams) Cursor() []byte {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(58))
+	if o != 0 {
+		return rcv._tab.ByteVector(o + rcv._tab.Pos)
+	}
+	return nil
+}
+
 func FbParamsStart(builder *flatbuffers.Builder) {
-	builder.StartObject(27)
+	builder.StartObject(28)
 }
 func FbParamsAddNamespace(builder *flatbuffers.Builder, namespace flatbuffers.UOffsetT) {
 	builder.PrependUOffsetTSlot(0, flatbuffers.UOffsetT(namespace), 0)
@@ -1185,6 +1193,9 @@ func FbParamsStartPathsVector(builder *flatbuffers.Builder, numElems int) flatbu
 }
 func FbParamsAddWithParents(builder *flatbuffers.Builder, withParents bool) {
 	builder.PrependBoolSlot(26, withParents, false)
+}
+func FbParamsAddCursor(builder *flatbuffers.Builder, cursor flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(27, flatbuffers.UOffsetT(cursor), 0)
 }
 func FbParamsEnd(builder *flatbuffers.Builder) flatbuffers.UOffsetT {
 	return builder.EndObject()
@@ -1552,8 +1563,16 @@ func (rcv *FbResult) NotFoundLength() int {
 	return 0
 }
 
+func (rcv *FbResult) Next() []byte {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(30))
+	if o != 0 {
+		return rcv._tab.ByteVector(o + rcv._tab.Pos)
+	}
+	return nil
+}
+
 func FbResultStart(builder *flatbuffers.Builder) {
-	builder.StartObject(13)
+	builder.StartObject(14)
 }
 func FbResultAddAttr(builder *flatbuffers.Builder, attr flatbuffers.UOffsetT) {
 	builder.PrependUOffsetTSlot(0, flatbuffers.UOffsetT(attr), 0)
@@ -1614,6 +1633,9 @@ func FbResultAddNotFound(builder *flatbuffers.Builder, notFound flatbuffers.UOff
 }
 func FbResultStartNotFoundVector(builder *flatbuffers.Builder, numElems int) flatbuffers.UOffsetT {
 	return builder.StartVector(4, numElems, 4)
+}
+func FbResultAddNext(builder *flatbuffers.Builder, next flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(13, flatbuffers.UOffsetT(next), 0)
 }
 func FbResultEnd(builder *flatbuffers.Builder) flatbuffers.UOffsetT {
 	return builder.EndObject()

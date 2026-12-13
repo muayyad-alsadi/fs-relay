@@ -113,17 +113,48 @@ func TestCheckToken(t *testing.T) {
 }
 
 func TestCheckNS(t *testing.T) {
-	ok := []string{"a", "mydir", "A_b-1"}
-	bad := []string{"", ".", "..", "a/b", "has space", string(make([]byte, MaxNamespace+1))}
+	ok := []string{"a", "mydir", "A_b-1", strings.Repeat("a", MaxNamespace)}
+	bad := []string{"", ".", "..", "a/b", "has space", strings.Repeat("a", MaxNamespace+1)}
+	if MaxNamespace != 255 {
+		t.Fatalf("MaxNamespace = %d, want 255", MaxNamespace)
+	}
 	for _, ns := range ok {
 		if err := CheckNS(ns); err != nil {
-			t.Fatalf("%q: %v", ns, err)
+			t.Fatalf("len %d: %v", len(ns), err)
 		}
 	}
 	for _, ns := range bad {
 		if err := CheckNS(ns); err == nil {
-			t.Fatalf("%q accepted", ns)
+			t.Fatalf("len %d accepted", len(ns))
 		}
+	}
+}
+
+func TestCursorAndNextRoundTrip(t *testing.T) {
+	reqBytes, err := MarshalRequest(Readdir, Params{Namespace: "demo", Inode: 2, Cursor: "cur-42"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := DecodeRequest(bytes.NewReader(reqBytes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.Method != Readdir || req.Params.Inode != 2 || req.Params.Cursor != "cur-42" {
+		t.Fatalf("decoded request %+v", req)
+	}
+	resBytes, err := MarshalResult(Result{
+		Entries: []Dirent{{Name: "x", Attr: Attr{Ino: 9, Mode: 0o100644}}},
+		Next:    "cur-43",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := DecodeResponse(resBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Next != "cur-43" || len(res.Entries) != 1 || res.Entries[0].Name != "x" {
+		t.Fatalf("decoded response %+v", res)
 	}
 }
 

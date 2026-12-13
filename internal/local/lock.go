@@ -707,6 +707,7 @@ func (t *Tree) ReleaseClient(ns, client string) bool {
 		}
 	}
 	t.mu.Unlock()
+	t.dropClientCursors(ns, client)
 	return changed
 }
 

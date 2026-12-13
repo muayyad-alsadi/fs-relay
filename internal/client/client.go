@@ -24,7 +24,7 @@ type Client struct {
 	HTTP  *http.Client
 
 	once   sync.Once
-	evicts chan wire.Change
+	evicts *evictQueue
 	rel    chan struct{}
 	mu     sync.Mutex
 	id     string
@@ -45,26 +45,136 @@ func (c *Client) clientID() string {
 	return c.id
 }
 
-// send hands one change to the mount. It returns false when done closes
-// first. Both transports use it, for evictions and for the resync.
-func send(out chan<- wire.Change, done <-chan struct{}, ch wire.Change) bool {
-	select {
-	case out <- ch:
-		return true
-	case <-done:
-		return false
+const maxPendingEvicts = 4096
+
+// evictQueue decouples the network reader from the mount's notify loop.
+// push never blocks, coalesces duplicate (Parent, Name) changes, and
+// collapses to a single resync if pending changes exceed cap.
+type evictQueue struct {
+	mu     sync.Mutex
+	cap    int
+	resync bool
+	order  []wire.Change
+	seen   map[wire.Change]struct{}
+	wake   chan struct{}
+	done   chan struct{}
+	closed bool
+	out    chan wire.Change
+	wg     sync.WaitGroup
+}
+
+func newEvictQueue(capN int) *evictQueue {
+	if capN <= 0 {
+		capN = maxPendingEvicts
 	}
+	q := &evictQueue{
+		cap:  capN,
+		seen: map[wire.Change]struct{}{},
+		wake: make(chan struct{}, 1),
+		done: make(chan struct{}),
+		out:  make(chan wire.Change, 32),
+	}
+	q.wg.Add(1)
+	go q.pump()
+	return q
+}
+
+func (q *evictQueue) push(ch wire.Change) {
+	q.mu.Lock()
+	if q.closed {
+		q.mu.Unlock()
+		return
+	}
+	q.enqueueLocked(ch)
+	q.mu.Unlock()
+	select {
+	case q.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (q *evictQueue) enqueueLocked(ch wire.Change) {
+	if ch.IsResync() {
+		q.collapseLocked()
+		return
+	}
+	if _, dup := q.seen[ch]; dup {
+		return
+	}
+	if len(q.order) >= q.cap {
+		q.collapseLocked()
+		return
+	}
+	q.order = append(q.order, ch)
+	q.seen[ch] = struct{}{}
+}
+
+func (q *evictQueue) collapseLocked() {
+	q.resync = true
+	q.order = nil
+	clear(q.seen)
+}
+
+func (q *evictQueue) pop() (wire.Change, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.resync {
+		q.resync = false
+		return wire.Change{}, true
+	}
+	if len(q.order) == 0 {
+		return wire.Change{}, false
+	}
+	ch := q.order[0]
+	q.order = q.order[1:]
+	if len(q.order) == 0 {
+		q.order = nil
+	}
+	delete(q.seen, ch)
+	return ch, true
+}
+
+func (q *evictQueue) pump() {
+	defer q.wg.Done()
+	for {
+		ch, ok := q.pop()
+		if !ok {
+			select {
+			case <-q.wake:
+				continue
+			case <-q.done:
+				return
+			}
+		}
+		select {
+		case q.out <- ch:
+		case <-q.done:
+			return
+		}
+	}
+}
+
+func (q *evictQueue) close() {
+	q.mu.Lock()
+	if q.closed {
+		q.mu.Unlock()
+		return
+	}
+	q.closed = true
+	close(q.done)
+	q.mu.Unlock()
+	q.wg.Wait()
 }
 
 // Events receives cache evictions from the join stream.
 func (c *Client) Events() <-chan wire.Change {
 	c.ensure()
-	return c.evicts
+	return c.evicts.out
 }
 
 func (c *Client) ensure() {
 	c.once.Do(func() {
-		c.evicts = make(chan wire.Change, 32)
+		c.evicts = newEvictQueue(maxPendingEvicts)
 	})
 }
 

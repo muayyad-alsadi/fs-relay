@@ -94,6 +94,7 @@ func putParams(b *flatbuffers.Builder, p *Params) flatbuffers.UOffsetT {
 	data := putBytes(b, p.Data)
 	inodes := putUint64s(b, p.Inodes)
 	paths := putStrings(b, p.Paths)
+	cursor := putStr(b, p.Cursor)
 	FbParamsStart(b)
 	addOffset(b, ns, FbParamsAddNamespace)
 	FbParamsAddInode(b, p.Inode)
@@ -122,6 +123,7 @@ func putParams(b *flatbuffers.Builder, p *Params) flatbuffers.UOffsetT {
 	FbParamsAddLock(b, p.Lock)
 	addOffset(b, paths, FbParamsAddPaths)
 	FbParamsAddWithParents(b, p.WithParents)
+	addOffset(b, cursor, FbParamsAddCursor)
 	return FbParamsEnd(b)
 }
 
@@ -172,6 +174,7 @@ func putResult(b *flatbuffers.Builder, res *Result) flatbuffers.UOffsetT {
 	paths := putStrings(b, res.Paths)
 	inodes := putUint64s(b, res.Inodes)
 	missing := putStrings(b, res.NotFound)
+	next := putStr(b, res.Next)
 	FbResultStart(b)
 	addOffset(b, attr, FbResultAddAttr)
 	addOffset(b, entries, FbResultAddEntries)
@@ -186,6 +189,7 @@ func putResult(b *flatbuffers.Builder, res *Result) flatbuffers.UOffsetT {
 	addOffset(b, paths, FbResultAddPaths)
 	addOffset(b, inodes, FbResultAddInodes)
 	addOffset(b, missing, FbResultAddNotFound)
+	addOffset(b, next, FbResultAddNext)
 	return FbResultEnd(b)
 }
 
@@ -354,6 +358,7 @@ func paramsFrom(p *FbParams) (Params, error) {
 		Lock:        p.Lock(),
 		Paths:       paths,
 		WithParents: p.WithParents(),
+		Cursor:      string(p.Cursor()),
 	}, nil
 }
 
@@ -433,6 +438,7 @@ func resultFrom(res *FbResult) (Result, error) {
 		Paths:    paths,
 		Inodes:   uint64sFrom(res.InodesLength(), res.Inodes),
 		NotFound: notFound,
+		Next:     string(res.Next()),
 	}
 	if a := res.Attr(new(FbAttr)); a != nil {
 		attr := attrFrom(a)

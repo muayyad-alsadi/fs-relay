@@ -20,7 +20,7 @@ const (
 
 // Limits from SPEC: a namespace is bounded, and one FUSE write is one POST.
 const (
-	MaxNamespace = 64
+	MaxNamespace = 255
 	MaxWrite     = 1 << 20
 	MaxBody      = MaxWrite + 64*1024
 	// MaxReply bounds one reply that the mount reads. MaxBody guards the
@@ -37,7 +37,7 @@ const (
 	// times the distinct paths a resolve accepts, so duplicates still reach
 	// the handler, and a path of up to 4096 bytes each. Entries of a vector
 	// may share one string on the wire, so the decoder checks both.
-	MaxPathVector = 4 * MaxReads
+	MaxPathVector = 128
 	MaxPathBytes  = MaxPathVector * 4096
 	// Heartbeat is how often a live stream is touched so a quiet peer is noticed.
 	Heartbeat = 2 * time.Second
@@ -45,6 +45,18 @@ const (
 	MissedHeartbeats = 3
 	// Stall is MissedHeartbeats intervals with nothing received.
 	Stall = Heartbeat * MissedHeartbeats
+)
+
+// Pagination and prefetch batch budgets enforced on the server.
+const (
+	// MaxReadBatch bounds the inode count in one reads call; MaxWrite bounds its bytes.
+	MaxReadBatch = 256
+	// MaxDirPage and MaxDirPageBytes bound one readdir page. Larger directories return Next.
+	MaxDirPage      = 2048
+	MaxDirPageBytes = 512 << 10
+	// MaxReaddirsEntries and MaxReaddirsBytes bound one readdirs prefetch batch.
+	MaxReaddirsEntries = 2048
+	MaxReaddirsBytes   = 512 << 10
 )
 
 // Method names are the go-fuse methods, lowercased.
@@ -153,6 +165,8 @@ type Params struct {
 	// leading or trailing slash. WithParents also returns existing ancestors.
 	Paths       []string
 	WithParents bool
+	// Cursor resumes a paged readdir or closes an active cursor on releasedir.
+	Cursor string
 }
 
 // Blob is one whole small file returned by reads.
@@ -192,6 +206,8 @@ type Result struct {
 	Paths    []string
 	Inodes   []uint64
 	NotFound []string
+	// Next is an opaque cursor when more readdir pages follow, or empty when done.
+	Next string
 }
 
 // Lock is the answer to getlk. A free range reports Type F_UNLCK.

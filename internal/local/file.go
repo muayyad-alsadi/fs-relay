@@ -132,7 +132,7 @@ func reads(ctx context.Context, t *Tree, p wire.Params) (wire.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return wire.Result{}, err
 	}
-	if len(p.Inodes) == 0 || len(p.Inodes) > wire.MaxReads {
+	if len(p.Inodes) == 0 || len(p.Inodes) > wire.MaxReadBatch {
 		return wire.Result{}, wire.ErrParams
 	}
 	blobs := make([]wire.Blob, 0, len(p.Inodes))
