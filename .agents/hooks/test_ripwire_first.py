@@ -16,8 +16,8 @@ def run(payload, *args, state):
                           capture_output=True, text=True, env=env)
 
 
-def claude(cmd, session="s1", tool="Bash"):
-    return json.dumps({"session_id": session, "cwd": "/repo",
+def claude(cmd, session="s1", tool="Bash", cwd="/repo"):
+    return json.dumps({"session_id": session, "cwd": cwd,
                        "tool_name": tool, "tool_input": {"command": cmd}})
 
 
@@ -30,18 +30,34 @@ class RipwireFirst(unittest.TestCase):
 
     def test_search_blocked_before_ripwire(self):
         for cmd in ["grep -rn foo .", "rg foo", "find . -name x",
-                    "git grep foo", "ls -laR", "cd x && grep foo f",
-                    "echo $(rg foo)", "FOO=1 grep x f",
-                    "ls | xargs grep foo", "sudo -n find /"]:
+                    "git grep foo", "git --no-pager grep foo",
+                    "git -C internal grep foo", "ls -laR",
+                    "cd x && grep foo f", "echo $(rg foo)",
+                    "FOO=1 grep x f", "env -u UNUSED rg foo",
+                    "sudo -u root find /", "ls | xargs grep foo",
+                    "sudo -n find /", "rg x; ripwire . --for=x"]:
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.rc(claude(cmd)), 2)
 
     def test_other_commands_pass(self):
         for cmd in ["just lint", "go test ./...", "just lint | grep gating",
-                    "ls -la", "git log --oneline", "echo grep",
+                    "ls -la", "git log --oneline", "git -C dir log",
+                    "echo grep", 'echo "a; rg foo"',
                     "ap.py <<'YML'\n- find: {paths: src}\ngrep x\nYML"]:
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.rc(claude(cmd)), 0)
+
+    def test_chained_ripwire_does_not_unlock(self):
+        self.assertEqual(self.rc(claude("false && ripwire . --for=x")), 0)
+        self.assertEqual(self.rc(claude("rg foo")), 2)
+
+    def test_unlock_persists_across_repo_subdirs(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.mkdir(os.path.join(root, ".git"))
+            sub = os.path.join(root, "sub", "dir")
+            os.makedirs(sub)
+            self.assertEqual(self.rc(claude("ripwire . --for=x", cwd=root)), 0)
+            self.assertEqual(self.rc(claude("rg foo", cwd=sub)), 0)
 
     def test_ripwire_unlocks_the_session_only(self):
         self.assertEqual(self.rc(claude("ripwire . --for=x")), 0)

@@ -127,11 +127,28 @@ def patch(source):
     _error_utils.pathlib = types.SimpleNamespace(Path=_Path)
 
 
+def has_playbook_arg(args):
+    """Return True when args includes a positional playbook path."""
+    cli = PlaybookCLI(['ap'] + args)
+    cli.init_parser()
+    for a in cli.parser._actions:
+        if a.dest == 'args':
+            a.nargs = '*'
+    try:
+        opts, _ = cli.parser.parse_known_args(args)
+    except SystemExit:
+        return False
+    return bool(getattr(opts, 'args', None))
+
+
 def main(argv):
     # `ap ... | head` must end quietly, not with a traceback
     signal.signal(signal.SIGPIPE, signal.SIG_DFL)
     args = list(argv)
-    use_stdin = not any(a.endswith(('.yml', '.yaml')) for a in args)
+    if any(a in ('-h', '--help', '--version') for a in args):
+        PlaybookCLI.cli_executor(['ap'] + args)
+        return
+    use_stdin = not has_playbook_arg(args)
     if use_stdin:
         if sys.stdin.isatty():
             sys.exit('ap: give tasks on stdin, or a playbook file')

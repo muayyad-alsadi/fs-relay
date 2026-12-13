@@ -26,9 +26,17 @@ import tempfile
 
 SEARCH = {"grep", "egrep", "fgrep", "rg", "find"}
 WRAPPERS = {"sudo", "env", "time", "nice", "command", "exec", "xargs"}
+WRAPPER_OPTS = {
+    "env": {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"},
+    "sudo": {"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-T", "-U"},
+    "nice": {"-n", "--adjustment"},
+    "xargs": {"-I", "-L", "-n", "-P", "-d", "-E", "-s", "-a"},
+    "time": {"-f", "-o"},
+}
+GIT_OPTS_WITH_ARG = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
 SHELL_TOOL = re.compile(r"bash|shell|exec", re.I)
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
-SPLIT = re.compile(r"\|\||&&|;|\n|\$\(|`|[()]")
+CMD_SEPS = {";", "&&", "||", "\n", "(", ")", "`"}
 REASON = (
     "ripwire-first: run ripwire for this question before you search "
     "(AGENTS.md): ripwire . --for=\"<task>\" or ripwire . "
@@ -50,27 +58,78 @@ def strip_heredocs(cmd):
     return "\n".join(out)
 
 
-def words(part):
-    """The words of one simple command, without env vars and wrappers."""
+def skip_flags(w, takes_arg):
+    while w and w[0].startswith("-"):
+        opt = w.pop(0)
+        if opt == "--":
+            return
+        if opt in takes_arg and w:
+            w.pop(0)
+
+
+def unwrap(tokens):
+    """Drop leading env assignments and wrapper commands/flags."""
+    w = list(tokens)
+    is_xargs = bool(w) and os.path.basename(w[0]) == "xargs"
+    while w:
+        if re.match(r"^\w+=", w[0]):
+            w.pop(0)
+            continue
+        base = os.path.basename(w[0])
+        if base not in WRAPPERS:
+            break
+        w.pop(0)
+        skip_flags(w, WRAPPER_OPTS.get(base, set()))
+    return w, is_xargs
+
+
+def tokenize(cmd):
+    """Shell-aware tokenization preserving quoted strings."""
+    cleaned = strip_heredocs(cmd)
+    lex = shlex.shlex(cleaned, posix=True, punctuation_chars=";&|()\n`")
+    lex.whitespace = " \t\r"
+    lex.whitespace_split = False
     try:
-        w = shlex.split(part)
+        return list(lex)
     except ValueError:
-        w = part.split()
-    while w and (w[0] in WRAPPERS or re.match(r"^\w+=", w[0])):
-        w = w[1:]
-        while w and w[0].startswith("-"):
-            w = w[1:]
-    return w
+        return cleaned.split()
+
+
+def split_commands(tokens):
+    """Split shell tokens into (tokens, reads_a_pipe) chunks."""
+    cur, piped = [], False
+    for tok in tokens:
+        if tok == "|" or tok in CMD_SEPS:
+            if cur:
+                yield cur, piped
+                cur = []
+            piped = tok == "|"
+            continue
+        cur.append(tok)
+    if cur:
+        yield cur, piped
 
 
 def names(cmd):
     """Yield (words, reads_a_pipe) for each simple command in cmd."""
-    for pipeline in SPLIT.split(strip_heredocs(cmd)):
-        for i, part in enumerate(pipeline.split("|")):
-            w = words(part)
-            if w:
-                piped = i > 0 and not part.strip().startswith("xargs")
-                yield w, piped
+    for chunk, piped in split_commands(tokenize(cmd)):
+        w, is_xargs = unwrap(chunk)
+        if w:
+            yield w, piped and not is_xargs
+
+
+def git_subcommand(args):
+    """Return the git subcommand, skipping global options and their operands."""
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok == "--":
+            return args[i + 1] if i + 1 < len(args) else ""
+        if tok.startswith("-"):
+            i += 2 if tok in GIT_OPTS_WITH_ARG else 1
+            continue
+        return tok
+    return ""
 
 
 def searches(w):
@@ -78,16 +137,29 @@ def searches(w):
     if name in SEARCH:
         return True
     if name == "git":
-        return "grep" in w[1:2]
+        return git_subcommand(w[1:]) == "grep"
     if name == "ls":
         return "--recursive" in w or any(
             re.match(r"^-[A-Za-z]*R", t) for t in w[1:])
     return False
 
 
+def repo_root(cwd):
+    """Walk up from cwd to find the git repo root, or fall back to cwd."""
+    cur = os.path.realpath(cwd) if os.path.exists(cwd) else cwd
+    probe = cur
+    while True:
+        if os.path.exists(os.path.join(probe, ".git")):
+            return probe
+        parent = os.path.dirname(probe)
+        if parent == probe:
+            return cur
+        probe = parent
+
+
 def stamp_path(data):
     """One stamp file per repo and session, in the temp folder."""
-    cwd = data.get("cwd") or os.getcwd()
+    cwd = repo_root(data.get("cwd") or os.getcwd())
     session = (data.get("session_id") or data.get("conversation_id")
                or data.get("sessionId") or "")
     key = hashlib.sha256(f"{cwd}\0{session}".encode()).hexdigest()[:16]
@@ -113,7 +185,7 @@ def decide(data):
         return None
     stamp = stamp_path(data)
     found = list(names(cmd))
-    if any(os.path.basename(w[0]) == "ripwire" for w, _ in found):
+    if len(found) == 1 and os.path.basename(found[0][0][0]) == "ripwire" and not found[0][1]:
         os.makedirs(os.path.dirname(stamp), exist_ok=True)
         open(stamp, "a").close()
         return None

@@ -74,9 +74,9 @@ needs no escapes. Literal text is code, or any text with `\`, `{{`,
 
 ```bash
 d=$(mktemp -d)
-sed -n '/^func open(/,/^}/p' internal/local/file.go > "$d/1.old"
+sed -n '/^func openReadOnly(/,/^}/p' example/open.go > "$d/1.old"
 cat > "$d/1.new" <<'AP_TEXT_END'
-func open(p string) (*os.File, error) {
+func openReadOnly(p string) (*os.File, error) {
 	return os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 }
 AP_TEXT_END
@@ -84,10 +84,10 @@ t=$(cat <<'YML'
 - include_role: {name: text_replace}
   vars:
     edits:
-      - {path: internal/local/file.go, old: '{{ d }}/1.old', new: '{{ d }}/1.new'}
+      - {path: example/open.go, old: '{{ d }}/1.old', new: '{{ d }}/1.new'}
 - assert:
-    that: "lookup('file', d ~ '/1.new') in lookup('file', 'internal/local/file.go')"
-    fail_msg: the new open() is not in file.go
+    that: "lookup('file', d ~ '/1.new') in lookup('file', 'example/open.go')"
+    fail_msg: the new openReadOnly() is not in example/open.go
   when: not ansible_check_mode
 YML
 )

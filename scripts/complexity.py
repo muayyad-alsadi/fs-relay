@@ -44,7 +44,9 @@ def rows(xml, prefix):
             continue
         if "ccx" not in a or a.get("t") not in ("fn", "method"):
             continue
-        if not path.startswith(prefix) or path.endswith("_test.go"):
+        if prefix and path != prefix and not path.startswith(prefix + "/"):
+            continue
+        if path.endswith("_test.go"):
             continue
         yield path, a
 
@@ -52,7 +54,9 @@ def rows(xml, prefix):
 def main(argv):
     if len(argv) not in (2, 3):
         fail("usage: just complexity PATH [TOP]")
-    prefix = argv[1].removeprefix("./")
+    prefix = argv[1].removeprefix("./").rstrip("/")
+    if prefix == ".":
+        prefix = ""
     top = int(argv[2]) if len(argv) == 3 else 10
     found = sorted(rows(metrics(), prefix), key=lambda r: -int(r[1]["ccx"]))
     if not found:

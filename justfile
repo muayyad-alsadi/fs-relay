@@ -76,8 +76,10 @@ sizes pattern:
     bin=$(mktemp)
     trap 'rm -f "$bin"' EXIT
     go build -trimpath -o "$bin" ./cmd/fs-relay
-    go tool nm -size -sort address "$bin" | grep -E {{ quote(pattern) }} | awk '{print $2, $3, $4}' | sort -k3
-    go build -gcflags=-m -o /dev/null ./cmd/fs-relay ./internal/local 2>&1 | grep -E {{ quote(pattern) }} | grep -E 'can inline|inlining call' | sort -u
+    syms=$(go tool nm -size -sort address "$bin")
+    printf '%s\n' "$syms" | grep -E {{ quote(pattern) }} | awk '{print $2, $3, $4}' | sort -k3 || true
+    diag=$(go build -gcflags=-m -o /dev/null ./cmd/fs-relay ./internal/local 2>&1)
+    printf '%s\n' "$diag" | grep -E {{ quote(pattern) }} | grep -E 'can inline|inlining call' | sort -u || true
 # END ap: sizes
 # BEGIN ap: sizes-diff
 

@@ -59,26 +59,37 @@ def accept(kind, path, reason):
     problem = reason_problem(reason)
     if problem:
         fail(problem)
-    before = ACKS.read_text() if ACKS.exists() else ""
+    existed = ACKS.exists()
+    before = ACKS.read_text() if existed else ""
     header, old = split(before)
-    run = subprocess.run(["ripwire", ".", "--quality-delta", *EXCLUDES, f"--quality-ack={reason}"],
-                         cwd=ROOT, capture_output=True, text=True)
-    if run.returncode not in (0, 2):
-        ACKS.write_text(before)
-        fail(f"ripwire failed: {run.stderr.strip()}")
-    _, after = split(ACKS.read_text())
-    added = [l for l in after if l not in set(old)]
-    keep = [l for l in added if l.split(" ")[1].split(":")[0] == kind and f" p={path}:" in l]
-    if not keep:
-        ACKS.write_text(before)
-        fail(f"no open {kind} row in {path}; nothing accepted")
-    for line in keep:
-        print(f"  {line}")
-    if input(f"Accept these {len(keep)} row(s)? Type yes: ").strip() != "yes":
-        ACKS.write_text(before)
-        fail("not accepted")
-    rows = sorted(old + keep, key=lambda l: l.split(" ")[1:3])
-    ACKS.write_text("\n".join(header + rows) + "\n")
+    committed = False
+    try:
+        run = subprocess.run(["ripwire", ".", "--quality-delta", *EXCLUDES, f"--quality-ack={reason}"],
+                             cwd=ROOT, capture_output=True, text=True)
+        if run.returncode not in (0, 2):
+            fail(f"ripwire failed: {run.stderr.strip()}")
+        _, after = split(ACKS.read_text())
+        added = [l for l in after if l not in set(old)]
+        keep = [l for l in added if l.split(" ")[1].split(":")[0] == kind and f" p={path}:" in l]
+        if not keep:
+            fail(f"no open {kind} row in {path}; nothing accepted")
+        for line in keep:
+            print(f"  {line}")
+        try:
+            answer = input(f"Accept these {len(keep)} row(s)? Type yes: ").strip()
+        except (KeyboardInterrupt, EOFError):
+            fail("not accepted")
+        if answer != "yes":
+            fail("not accepted")
+        rows = sorted(old + keep, key=lambda l: l.split(" ")[1:3])
+        ACKS.write_text("\n".join(header + rows) + "\n")
+        committed = True
+    finally:
+        if not committed:
+            if existed:
+                ACKS.write_text(before)
+            elif ACKS.exists():
+                ACKS.unlink()
     print(f"accepted {len(keep)} row(s)")
 
 

@@ -109,6 +109,7 @@
         - set_fact: {spec_failed: false}
       rescue:
         - set_fact: {spec_failed: true}
+    - include_tasks: .agents/roles/go_move/tests/edges.yml
     - assert:
         that: [missing_failed, parse_failed, spec_failed]
         fail_msg: "must fail: missing {{ missing_failed }}, parse {{ parse_failed }}, spec {{ spec_failed }}"

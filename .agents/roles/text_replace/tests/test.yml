@@ -48,6 +48,7 @@
       failed_when: false
     - command: cmp {{ tmp.path }}/b.md {{ tmp.path }}/want.b.md
       changed_when: false
+    - include_tasks: .agents/roles/text_replace/tests/edges.yml
     - assert:
         that:
           - chk.stdout == 'changed'
