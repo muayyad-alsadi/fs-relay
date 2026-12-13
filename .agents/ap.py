@@ -72,6 +72,46 @@ PLAY_KEYS = {"hosts", "import_playbook", "ansible.builtin.import_playbook"}
 _STATE = {"source": ""}
 
 
+_VERIFY_SKIP_ASSERT = frozenset({"assert", "ansible.builtin.assert"})
+_VERIFY_SKIP_CMD = frozenset(
+    {"command", "ansible.builtin.command", "shell", "ansible.builtin.shell"}
+)
+def _guard_task_for_verify(task: dict[object, object]) -> None:
+    """Disable assert and read-only command/shell tasks during --verify pass 2."""
+    for key in ("block", "rescue", "always"):
+        nested = task.get(key)
+        if isinstance(nested, list):
+            _guard_task_list_for_verify(nested)
+    is_assert = any(key in task for key in _VERIFY_SKIP_ASSERT)
+    is_readonly_cmd = (
+        any(key in task for key in _VERIFY_SKIP_CMD)
+        and task.get("changed_when") is False
+    )
+    if is_assert or is_readonly_cmd:
+        task["when"] = False
+
+
+def _guard_task_list_for_verify(tasks: list[object]) -> None:
+    for item in tasks:
+        if isinstance(item, dict):
+            _guard_task_for_verify(item)
+
+
+def _skip_verify_tasks(ds: object) -> object:
+    """In the --verify second pass, skip assert and read-only command/shell tasks."""
+    if not isinstance(ds, list):
+        return ds
+    for item in ds:
+        if not isinstance(item, dict):
+            continue
+        for key in ("tasks", "pre_tasks", "post_tasks", "handlers"):
+            nested = item.get(key)
+            if isinstance(nested, list):
+                _guard_task_list_for_verify(nested)
+        _guard_task_for_verify(item)
+    return ds
+
+
 def as_playbook(data: object) -> object:
     """Wrap a bare task list in a localhost play; keep a playbook as is."""
     if (
@@ -116,12 +156,27 @@ def patch(source: str) -> None:
         ds = orig_from_file(self, file_name, *args, **kwargs)
         if self.path_dwim(file_name) == VIRTUAL:  # type: ignore[attr-defined]
             ds = as_playbook(ds)
+        if os.environ.get("AP_FAIL_ON_CHANGE") == "1":
+            ds = _skip_verify_tasks(ds)
         return ds
 
     Playbook.load = staticmethod(load)
     DataLoader._get_file_contents = get
     DataLoader.load_from_file = from_file
     _error_utils.pathlib = types.SimpleNamespace(Path=_Path)
+
+
+def _patch_verify_loader() -> None:
+    """Ensure playbook files also skip assert/read-only commands on --verify pass 2."""
+    orig_from_file = DataLoader.load_from_file
+
+    def from_file(self: object, file_name: str, *args: object, **kwargs: object) -> object:
+        ds = orig_from_file(self, file_name, *args, **kwargs)
+        if os.environ.get("AP_FAIL_ON_CHANGE") == "1":
+            ds = _skip_verify_tasks(ds)
+        return ds
+
+    DataLoader.load_from_file = from_file
 
 
 def _split_ap_flags(argv: list[str]) -> tuple[bool, list[str], list[str]]:
@@ -204,6 +259,8 @@ def main(argv: list[str]) -> None:
         if rc != 0:
             raise SystemExit(rc)
         if do_verify:
+            if not use_stdin:
+                _patch_verify_loader()
             os.environ["AP_FAIL_ON_CHANGE"] = "1"
             try:
                 rc2 = _run_cli(["--check", *args], fork=True)

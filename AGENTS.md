@@ -58,7 +58,9 @@ RFC 2119 and RFC 8174. When you depart from a SHOULD, say so and why in the PR.
     `just test`). Pass `--verify` when a batch includes `lineinfile`,
     `blockinfile`, `replace`, or AST refactors (`go_move`, `go_refactor`,
     `go_restructure`); plain `.agents/ap.py <<'YML'` is enough for pure
-    `copy`/`text_replace`/`file` batches.
+    `copy`/`text_replace`/`file` batches. During `--verify` pass 2, `ap.py`
+    automatically skips `assert` and read-only (`changed_when: false`)
+    `command`/`shell` tasks so they run only once.
 
 ```bash
 # Fast literal Go edit + delete (in-process text_replace + gofmt validation)

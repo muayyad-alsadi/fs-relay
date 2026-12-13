@@ -13,8 +13,9 @@ See [AGENTS.md](../../AGENTS.md) for the repo rules.
   `copy`, `text_replace`, and `file` batches (atomic `count == 1` +
   `validate:` already guards them). Use `.agents/ap.py --verify <<'YML'`
   when a batch includes `lineinfile`, `blockinfile`, `replace`, or AST
-  refactors (`--verify` reruns `--check` in the same process and fails
-  with exit 2 if anything still changes).
+  refactors (`--verify` reruns `--check` in the same process, automatically
+  skipping `assert` and read-only `changed_when: false` `command`/`shell`
+  tasks, and fails with exit 2 if anything still changes).
 - **Quote the tag:** always use `<<'YML'` so the shell does not expand
   `$` or backticks.
 - **Flags:** `--check --diff` (preview), `-e k=v` (vars), `--cleanup "$d"`

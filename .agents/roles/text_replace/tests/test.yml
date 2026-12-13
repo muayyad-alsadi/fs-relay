@@ -79,6 +79,21 @@
       register: shifted
       failed_when: false
     - include_tasks: .agents/roles/text_replace/tests/edges.yml
+    - name: --verify skips assert and read-only command tasks on pass 2 automatically
+      command:
+        argv: [.agents/ap.py, --verify, -e, 'p={{ tmp.path }}/verify.txt', -e, 'c={{ tmp.path }}/verify.count']
+        stdin: !unsafe |2
+          - copy: {dest: '{{ p }}', content: "ok\n"}
+            register: v_copy
+          - shell: 'printf x >> {{ c }}'
+            changed_when: false
+            check_mode: false
+          - assert:
+              that:
+                - v_copy.changed
+              fail_msg: expected apply pass to change file
+      register: verify_run
+      changed_when: false
     - assert:
         that:
           - chk.stdout == 'changed'
@@ -90,6 +105,8 @@
           - "'validate failed' in bad_val.msg"
           - "'package p' in lookup('file', tmp.path ~ '/inline.go')"
           - "'shifted by -2 spaces' in shifted.msg"
+          - verify_run.rc == 0
+          - "lookup('file', tmp.path ~ '/verify.count') == 'x'"
         fail_msg: "{{ chk.stdout }} / {{ bad_val.msg | default('') }} / {{ shifted.msg | default('') }}"
   always:
     - file: {path: '{{ tmp.path }}', state: absent}
