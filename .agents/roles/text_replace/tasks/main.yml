@@ -1,0 +1,14 @@
+# text_replace: see meta/argument_specs.yml.
+- name: replace text
+  command:
+    argv: [python3, '{{ role_path }}/files/text_replace.py', '--batch']
+    stdin: >-
+      {{
+        {
+          'mode': 'check' if ansible_check_mode else 'apply',
+          'edits': edits,
+        } | to_json
+      }}
+  register: _tr_run
+  changed_when: (_tr_run.stdout | from_json).changed > 0
+  check_mode: false

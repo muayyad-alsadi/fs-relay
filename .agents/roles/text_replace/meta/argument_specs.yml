@@ -1,0 +1,21 @@
+argument_specs:
+  main:
+    short_description: Replace literal text byte for byte (inline or from files); fails on 0 or 2+ matches.
+    description:
+      - Replaces exact literal text in path without regexes. Pass either
+        old_text/new_text (inline with !unsafe) or old/new (file paths).
+      - Reports ok (Changed 0) when the new text is already in path. Fails
+        when the old text is empty, missing (and new is absent), or occurs
+        more than once.
+    options:
+      edits:
+        type: list
+        elements: dict
+        required: true
+        description: One item for each edit, in order.
+        options:
+          path: {type: str, required: true, description: The file to change.}
+          old: {type: str, required: false, description: File holding the exact old bytes.}
+          new: {type: str, required: false, description: File holding the exact new bytes.}
+          old_text: {type: str, required: false, description: Inline exact old text (use !unsafe).}
+          new_text: {type: str, required: false, description: Inline exact new text (use !unsafe).}
