@@ -14,7 +14,8 @@ most of the time, and nothing here can skip them. It skips these costs:
   turns the cache off.
 - Imports of Ansible compile Python text: about 70 @dataclass classes
   each write and compile their methods, and Jinja compiles the default
-  of each config setting. The compiled code is kept in the same cache.
+  of each config setting. The compiled code is kept in the same cache,
+  but only while Ansible is imported: the text of a play is never kept.
 - Ansible asks the package metadata for the Jinja version at import;
   ap_hack gives jinja2.__version__ instead.
 - The garbage collector is off while Ansible is imported.
@@ -52,7 +53,8 @@ class ParseCache:
         root = (os.environ.get('XDG_CACHE_HOME')
                 or os.path.expanduser('~/.cache'))
         py = '%d%d' % sys.version_info[:2]
-        self.path = os.path.join(root, 'ap', f'ansible-{__version__}-py{py}.pickle')
+        name = f'ansible-{__version__}-py{py}-v2.pickle'  # v2: new scope
+        self.path = os.path.join(root, 'ap', name)
         self.pid = os.getpid()
         self.dirty = False
         try:
@@ -78,6 +80,7 @@ class ParseCache:
         if not self.dirty or os.getpid() != self.pid:
             return
         self.dirty = False
+        tmp = None
         try:
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
             fd, tmp = tempfile.mkstemp(dir=os.path.dirname(self.path))
@@ -86,6 +89,11 @@ class ParseCache:
             os.replace(tmp, self.path)
         except Exception as e:
             print(f'ap: cache not saved: {e}', file=sys.stderr)
+            if tmp:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass  # os.replace() moved it, or it is gone
 
 
 def _stamp(path):
@@ -134,6 +142,13 @@ def cache_compiled_code(cache):
     environment.compile = jinja_compile
     importlib.metadata.version = fast_version
 
+    def stop():
+        """Compile as usual again: from now on, text can come from a play."""
+        del dataclasses.exec
+        del environment.compile
+
+    return stop
+
 
 def cache_early(cache):
     """Patch the parses that run while ansible.constants is imported."""
@@ -143,6 +158,9 @@ def cache_early(cache):
     meta = finder._meta_yml_to_dict  # Ansible lets tools replace this
 
     def meta_yml_to_dict(data, content_id):
+        # keep only the routing table of the Ansible install
+        if content_id[0] != 'ansible.builtin':
+            return meta(data, content_id)
         raw = data if isinstance(data, bytes) else data.encode()
         key = ('meta', hashlib.blake2b(raw).hexdigest())
         return cache.get(key, None, lambda: meta(data, content_id))
@@ -166,6 +184,15 @@ def cache_plugin_docs(cache):
     from ansible.plugins import loader
 
     load = loader.PluginLoader._load_config_defs
+    fragments = []  # stamps of the doc fragments that docs merge in
+
+    def fragments_stamp():
+        if not fragments:
+            top = os.path.join(cache.pkg, 'plugins', 'doc_fragments')
+            fragments.append(tuple(sorted(
+                (e.name, e.stat().st_mtime_ns, e.stat().st_size)
+                for e in os.scandir(top) if e.is_file())))
+        return fragments[0]
 
     def load_config_defs(self, name, module, path):
         if not (self.class_name and cache.owns(path)):
@@ -179,7 +206,8 @@ def cache_plugin_docs(cache):
             load(self, name, module, path)
             return C.config._plugins.get(kind, {}).get(name)
 
-        defs = cache.get(('defs', kind, name, path), _stamp(path), parse)
+        stamp = (_stamp(path), fragments_stamp())
+        defs = cache.get(('defs', kind, name, path), stamp, parse)
         if defs is not None and not C.config.has_configuration_definition(
                 kind, name):
             C.config.initialize_plugin_configuration_definitions(
@@ -218,7 +246,7 @@ def skip_host_probes():
 skip_host_probes()
 CACHE = None if os.environ.get('AP_NO_CACHE') else ParseCache()
 if CACHE:
-    cache_compiled_code(CACHE)
+    stop_code_cache = cache_compiled_code(CACHE)
     cache_early(CACHE)
 
 # the Ansible names for ap.py: imported after the patches above
@@ -228,6 +256,7 @@ from ansible.parsing.dataloader import DataLoader  # noqa: E402
 from ansible.playbook import Playbook  # noqa: E402
 
 if CACHE:
+    stop_code_cache()  # keep the text of plays out of the cache
     cache_plugin_docs(CACHE)
 gc.enable()
 gc.freeze()  # keep the imported objects out of later scans
