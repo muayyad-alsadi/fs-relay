@@ -345,7 +345,7 @@ func dialConn(ctx context.Context, endpoint, token string) (*websocket.Conn, err
 	if err != nil {
 		return nil, dialErr(endpoint, resp, err)
 	}
-	conn.SetReadLimit(wire.MaxBody)
+	conn.SetReadLimit(wire.MaxReply)
 	return conn, nil
 }
 
@@ -363,43 +363,63 @@ func dialErr(endpoint string, resp *http.Response, err error) error {
 func (s *Socket) loop(again bool) (bool, error) {
 	named := false
 	for {
-		conn := s.current()
-		if conn == nil {
+		rp, err := s.readReply()
+		if err != nil {
+			return named, err
+		}
+		if named, err = s.handle(rp, named, again); err != nil {
+			return named, err
+		}
+	}
+}
+
+// readReply reads and decodes one message from the current connection.
+func (s *Socket) readReply() (wire.Reply, error) {
+	conn := s.current()
+	if conn == nil {
+		return wire.Reply{}, errors.New("connection lost")
+	}
+	readCtx, cancel := context.WithTimeout(context.Background(), wire.Stall)
+	_, data, err := conn.Read(readCtx)
+	cancel()
+	if err != nil {
+		return wire.Reply{}, err
+	}
+	return wire.DecodeReply(data)
+}
+
+// handle routes one message. named reports whether the session id arrived.
+func (s *Socket) handle(rp wire.Reply, named, again bool) (bool, error) {
+	if id, ok := sessionID(rp); ok {
+		return true, s.named(id, named, again)
+	}
+	switch {
+	case rp.Release != "":
+		s.notifyRelease()
+	case rp.Evict != nil:
+		if !send(s.evicts, s.dead, *rp.Evict) {
 			return named, errors.New("connection lost")
 		}
-		readCtx, cancel := context.WithTimeout(context.Background(), wire.Stall)
-		_, data, err := conn.Read(readCtx)
-		cancel()
-		if err != nil {
-			return named, err
-		}
-		rp, err := wire.DecodeReply(data)
-		if err != nil {
-			return named, err
-		}
-		if id, ok := sessionID(rp); ok {
-			s.setSession(id)
-			if !named {
-				named = true
-				s.markJoined()
-				noteSession(s.url, id, again)
-			}
-			continue
-		}
-		if rp.Release != "" {
-			s.notifyRelease()
-			continue
-		}
-		if rp.Evict != nil {
-			select {
-			case s.evicts <- *rp.Evict:
-			case <-s.dead:
-				return named, errors.New("connection lost")
-			}
-			continue
-		}
+	default:
 		s.deliver(rp)
 	}
+	return named, nil
+}
+
+// named records the session id. On the first id of a session it marks the
+// socket joined. After a reconnect it hands the mount a resync, because
+// events sent while the socket was down may be lost.
+func (s *Socket) named(id string, already, again bool) error {
+	s.setSession(id)
+	if already {
+		return nil
+	}
+	s.markJoined()
+	noteSession(s.url, id, again)
+	if again && !send(s.evicts, s.dead, wire.Change{}) {
+		return errors.New("connection lost")
+	}
+	return nil
 }
 
 func noteSession(url, id string, again bool) {

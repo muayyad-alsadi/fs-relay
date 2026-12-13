@@ -1,0 +1,1 @@
+main\.(rawRead|rawWrite|rawStatus|rawReply|errnoCode|writeCall|wsBody|spliceIn|spliceOut)$|local\.(openFlags|writeAt|copyLoop|\(\*Tree\)\.Call|create\.func1|open\.func1)$|openFlags|errnoCode

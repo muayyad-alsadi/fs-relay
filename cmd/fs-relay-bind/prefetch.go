@@ -60,12 +60,13 @@ func (d *dirHandle) fetchDirs(ctx context.Context, inos []uint64) {
 	if len(inos) == 0 || d.parent == nil || d.parent.k == nil {
 		return
 	}
+	gen := d.parent.k.epoch()
 	res, err := d.c.Call(ctx, wire.Readdirs, wire.Params{Inodes: inos})
 	if err != nil {
 		return
 	}
 	for _, listing := range res.Listings {
-		d.parent.k.rememberDir(listing.Inode, listing.Entries)
+		d.parent.k.rememberDir(gen, listing.Inode, listing.Entries)
 	}
 }
 
@@ -79,11 +80,12 @@ func (d *dirHandle) fetch(ctx context.Context, batch []wire.Dirent) {
 		inos[i] = e.Ino
 		name[e.Ino] = e.Name
 	}
+	gen := d.parent.k.epoch()
 	res, err := d.c.Call(ctx, wire.Reads, wire.Params{Inodes: inos})
 	if err != nil {
 		return
 	}
 	for _, b := range res.Blobs {
-		d.parent.k.rememberBlob(d.ino, name[b.Inode], b.Inode, b.Data)
+		d.parent.k.rememberBlob(gen, d.ino, name[b.Inode], b.Inode, b.Data)
 	}
 }

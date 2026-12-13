@@ -45,6 +45,17 @@ func (c *Client) clientID() string {
 	return c.id
 }
 
+// send hands one change to the mount. It returns false when done closes
+// first. Both transports use it, for evictions and for the resync.
+func send(out chan<- wire.Change, done <-chan struct{}, ch wire.Change) bool {
+	select {
+	case out <- ch:
+		return true
+	case <-done:
+		return false
+	}
+}
+
 // Events receives cache evictions from the join stream.
 func (c *Client) Events() <-chan wire.Change {
 	c.ensure()
@@ -104,9 +115,12 @@ func (c *Client) Call(ctx context.Context, method string, p wire.Params) (wire.R
 		return wire.Result{}, fmt.Errorf("post %s: %w", method, err)
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, wire.MaxBody))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, wire.MaxReply+1))
 	if err != nil {
 		return wire.Result{}, fmt.Errorf("read %s: %w", method, err)
+	}
+	if len(raw) > wire.MaxReply {
+		return wire.Result{}, fmt.Errorf("read %s: reply over %d bytes", method, wire.MaxReply)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return wire.Result{}, statusErr("post "+method, resp.StatusCode, raw)

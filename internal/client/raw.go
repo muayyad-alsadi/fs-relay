@@ -115,7 +115,7 @@ func transfer(ctx context.Context, c *net.TCPConn, op uint16, ino, fh uint64, of
 		return 0, err
 	}
 	if rep.Errno != 0 {
-		e := syscall.Errno(rep.Errno)
+		e := wire.ErrnoFromWire(rep.Errno)
 		return 0, &wire.Error{Code: rep.Errno, Message: e.Error()}
 	}
 	if op == wire.RawWrite {

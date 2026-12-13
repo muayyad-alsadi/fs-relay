@@ -48,7 +48,7 @@ jobs:
 
       - uses: extractions/setup-just@v3
 
-      - name: Vet Darwin client
+      - name: Vet Darwin
         run: just check-darwin
 
       - name: Build Darwin slices
@@ -74,6 +74,9 @@ jobs:
 
       - name: Test client
         run: just test-client
+
+      - name: Test server
+        run: just test-server
 
       - uses: actions/download-artifact@v4
         with:

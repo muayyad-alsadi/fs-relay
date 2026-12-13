@@ -2,7 +2,6 @@ package local
 
 import (
 	"context"
-	"os"
 	"reflect"
 	"testing"
 
@@ -59,7 +58,7 @@ func TestChangedAddresses(t *testing.T) {
 		t.Fatalf("rmdir %+v", got)
 	}
 	again := with(root, "x", 0o644)
-	again.Flags = uint32(os.O_EXCL)
+	again.Flags = wire.OpenExcl
 	if _, err := tree.Call(ctx, wire.Create, again); err != nil {
 		t.Fatal(err)
 	}

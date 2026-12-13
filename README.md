@@ -75,7 +75,7 @@ You can place the binaries in `~/.local/bin/` or `/usr/local/bin` (and ensure th
 The binary `fs-relay` goes on the storage machine, and `fs-relay-bind` to as many client machines as you want.
 There is no cross dependency between the two and there is no problem if you put both on every machine.
 
-On a Mac, only the mount runs. Install macFUSE, then download `fs-relay-macos-universal.zip` from the releases page. It works on Apple silicon and Intel. [docs/howto-macos.md](docs/howto-macos.md) has the steps.
+A Mac can run the mount, the server, or both. Download `fs-relay-macos-universal.zip` from the releases page; it holds both programs and works on Apple silicon and Intel. Only the mount needs macFUSE. [docs/howto-macos.md](docs/howto-macos.md) has the steps.
 
 ## Run
 

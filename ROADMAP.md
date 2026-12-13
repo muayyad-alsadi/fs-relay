@@ -3,7 +3,8 @@
 ## Coming Next
 
 - macOS through FSKit, for Macs where a kernel extension is not wanted. Gate: a stable go-fuse v3, whose FSKit mount reports `ENOSYS` for cache notifications today, and the Mac notify result from check 4 of the macOS smoke list, which has not been run yet. Until then the 1 s attribute and entry timeout bounds how stale a Mac mount can be.
-- `fs-relay` on macOS. A user-space process on a local directory, so it fits the rootless rule: no macFUSE, no kernel extension, no sudo. The work is the Darwin port of `internal/local`; the list of what fails to build, and the APFS, TCC and `fsync` notes, are under "macOS: Server" below.
+- `fs-relay` on macOS: the Mac checks of "macOS server run" below. The server builds, ships in the universal zip, and passes its unit tests on a hosted Mac; no mount has used it yet.
+- Upgrade `golang.org/x/sys` from v0.49.0 to v0.51.0, then pin `goimports` in `go.mod` with `go get -tool` and drop `go run …@v0.54.0` from the `lint` recipe. `goimports` needs the newer `x/sys`; the change is most likely safe and should come soon. Gate: `just verify` and the macOS CI job.
 - Zero-copy on macOS, in two halves under "macOS: Zero-copy on the mount" and "macOS: Zero-copy on the server". The server half fits now: `sendfile(2)` is a user-space call. The mount half waits on macFUSE's new channel API, which is FSKit-only and C-only today. Kernel socket APIs (`sock_receivembuf`, `sock_sendmbuf`) need a kernel extension, so they stay out; see "Tried and dismissed".
 - an HTTP interface so that we can run [duckdb httpfs core extension](https://duckdb.org/docs/2.0/core_extensions/httpfs/https) `SELECT max(column_a) FROM 'https://domain.tld/file.parquet';`
   - support range queries
@@ -30,13 +31,10 @@
 
 `docs/limits.md` lists every size and count limit between the mount and the server, sorted into three groups: planned (the client splits ahead of time), refused (a defined error), and undefined. Each entry below names its `L` number there. Order: L1 to L4 first, because they fail in ways a caller cannot handle.
 
-- L1, reply cap on the mount. `internal/client/client.go` and `internal/client/ws.go` read replies through `wire.MaxBody` (about 1.06 MB), a request guard reused on the wrong side. A listing over about 15,600 entries fails: HTTP gives a decode error, and the websocket closes the session, which then drops again on the next `ls`. First, confirm it on a loopback mount with a directory of 20,000 entries, over HTTP and over the websocket. Then give replies their own bound: none, or a sanity bound near 1 GiB so a corrupt length cannot take all memory. Add a test that lists a directory larger than `MaxBody` over both transports.
-- L2, `readdirs` under the same cap. `fetchDirs` in `cmd/fs-relay-bind/prefetch.go` counts 32 directories, not bytes, so 32 directories of about 500 entries exceed the cap, and over the websocket the failed prefetch drops the session for every call. Fixed by L1. Also consider closing a batch at a byte budget, as `prefetch` already does for files.
+- L2, `readdirs` under the reply cap. The cap is gone with L1, so a large batch no longer drops the session. Still open: `fetchDirs` in `cmd/fs-relay-bind/prefetch.go` counts 32 directories, not bytes. Consider closing a batch at a byte budget, as `prefetch` already does for files.
 - L3, no bound on a listing the server builds. `listDir` in `internal/local/dir.go` holds the whole directory in one reply; 10 million entries is about 700 MB of server memory, at a client's request. Decide between paging (an offset or cookie in `readdir`, more round trips, a stable order needed) and a server memory budget that refuses with a defined errno. This is where the guard on listings belongs, not on the mount.
 - L4, event queue on the mount. `evicts` is a channel of 32 in `internal/client`. When it is full the websocket reader stops, and call replies wait behind it. If `kernel.loop` is then inside a kernel notify that waits on a FUSE request, which waits on one of those replies, the mount stalls. Not seen; write a test with a burst of more than 32 changes during reads to confirm or rule it out. A fix is a reader that never blocks on events: an unbounded queue, or coalescing events per inode.
-- L5, `resolve` has two rules that fail differently. Over 128 paths or 512 KiB (`MaxPathVector`, `MaxPathBytes` in `internal/wire`) the body does not decode: HTTP answers 400, and the websocket closes the session. Over 32 distinct prefixes the handler returns `EINVAL`. A path-based client cannot count prefixes reliably ahead of time, so it cannot plan a split. Pick one public rule a client can count before it sends (for example, at most N entries, duplicates included), keep the decoder bound only as an abuse guard above it, and state the rule in `SPEC.md`.
 - L6, request cap on the server. `MaxBody` on requests is correct and stays. Revisit only if a request type needs more room than one write.
-- L7, server event queue (`pubQueue`, 64, `cmd/fs-relay/hub.go`). Undefined on the websocket. A full queue ends the stream. On the join stream every event is kept as owed. On the websocket only lock releases are; an eviction that did not fit is dropped, and queued events are not moved to owed on detach. A rejoin queues at most 64 owed events, the rest wait for a later rejoin, and owed events expire with the 8-second hold. The mount does not clear its caches on reconnect, and its prefetched small-file bodies and directory listings have no timeout, so a lost eviction can leave them stale until the next eviction for that name. Fix: owe evictions on the websocket as the join stream does, or have the mount drop its prefetch caches whenever its stream restarts (simpler, and covers expiry of the hold too). Add a test that overflows the queue and then reads the changed file.
 - L8, `reads` batch of 32 files of at most 64 KiB. Planned on both ends. Optional: a byte budget instead of a count of 32.
 - L9 to L12, `MaxWrite`, read size, `MaxCopy`, the raw window. Set by FUSE, a `uint32`, or pipe sizes. No change.
 - L13, `MaxNamespace` 64. A choice, not a need; the real bound is the 255-byte file name limit. Low priority.
@@ -45,6 +43,9 @@
 
 ## Done
 
+- L1 fixed (2026-12-10): the mount reads replies up to `wire.MaxReply` (1 GiB), not `MaxBody`. Confirmed first on a loopback mount with a directory of 20,000 entries: over the websocket `ls` failed with an I/O error and the session dropped; over `-post` the reply was cut and the FlatBuffers decoder panicked inside the FUSE handler. After the fix, both transports list all 20,000 entries twice. The decoders now turn a cut or corrupt message into `ErrParams` instead of a panic, on requests too. Tests: `TestListingLargerThanMaxBody` (both transports), `TestDecodeCutMessage`.
+- L5 fixed (2026-12-10): `resolve` has one public rule, at most 32 steps in all, where a step is one component of one path and a duplicate counts again. A client counts it before it sends, and a call within it never reaches the decode bounds. This replaces the distinct-prefix count, so duplicates and shared prefixes are no longer free. Test: `TestResolveLimitCountsSteps`.
+- L7 fixed on the mount (2026-12-10): after every reconnect the client hands the mount a resync, and the mount drops all prefetched small-file bodies and directory listings. This covers a websocket eviction dropped by a full queue and owed events that expired with the hold. The server still drops websocket evictions on a full queue; the resync makes that safe. Test: `TestDroppedStreamEndsWithResync` (both transports) cancels the streams the way `give` does. Filling the real queue needs tens of thousands of events, because loopback socket buffers absorb them, so the test does not do that.
 - a web server that servers the shared directories over a custom wire protocol on top of HTTP, and refuses unexpected positional arguments with usage and exit code 2
 - a rootless remote client that connects to the server and mounts a share into a directory using Linux Fuse v3
 - token based security
@@ -96,7 +97,7 @@ Shared maps. `MAP_SHARED` on one mount is that mount's page cache. Another mount
 
 ## macOS
 
-The mount client, `fs-relay-bind`, builds for macOS on Apple silicon and Intel, with cgo off, and ships as `fs-relay-macos-universal.zip`. The server does not run on macOS; it stops where the Server section below says. `docs/howto-macos.md` is the install guide. No Mac mount has been run yet; see the macOS client run record below.
+The mount client, `fs-relay-bind`, builds for macOS on Apple silicon and Intel, with cgo off, and ships as `fs-relay-macos-universal.zip`. The server, `fs-relay`, builds for macOS too and ships in the same zip; see "macOS: Server" below. `docs/howto-macos.md` is the install guide. No Mac mount has been run yet; see the macOS client run record below.
 
 Last verified 2026-11-03, from source, on a Linux host. go-fuse is the pin in `go.mod`, v2.11.0. macFUSE notes are 5.1.0 (2025-10-30) and 5.5.0 (2026-10-17). `GOOS=darwin GOARCH=arm64 go build` was run for both commands. No Mac was available, so nothing was mounted.
 
@@ -129,7 +130,7 @@ Finder and Spotlight will write `.DS_Store` and `._*` AppleDouble files and will
 
 Durability follows the bridge. On the kernel extension, `FUSE_FSYNC` is a supported operation, so an application `fsync` can become the server's `fsync` and reach disk. FSKit has no per-file `fsync` callback, so an `fsync` on an FSKit mount can return without the server having synced. On macOS 27 a flush failure is logged and does not come back from `close`. A macOS FSKit mount is weaker on durability than a Linux mount.
 
-Hosted macOS CI cannot load a kernel extension, and it cannot be relied on to mount an FSKit volume. Mount tests are manual, or they run on a self-hosted Mac. Server tests need no mount. They can run in CI once the Darwin build below is green.
+Hosted macOS CI cannot load a kernel extension, and it cannot be relied on to mount an FSKit volume. Mount tests are manual, or they run on a self-hosted Mac. Server tests need no mount. The `macos` CI job runs them (`just test-server`).
 
 Bundling is a license choice, made before either bridge is shipped. macFUSE's license (read 2026-11-03) allows source and binary redistribution with its notices, and forbids bundling the binary with commercial software, including an automated download or install, without prior written permission. The kernel extension has been closed source since 3.9 (May 2019). FUSE-T's binary license (read the same day) is free for non-commercial use. Commercial use or bundling needs a commercial license from its authors. The libfuse it carries is LGPL. The open choice is whether the user installs the bridge or this project does.
 
@@ -153,18 +154,12 @@ What it would take: cgo and a link to `MFMount.framework`, or a Go implementatio
 
 `fs-relay` is a user-space process on a local directory. It mounts nothing, so it needs none of macFUSE, FUSE-T, or FSKit.
 
-`GOOS=darwin GOARCH=arm64 go build ./cmd/fs-relay` fails in `internal/local`. The compiler stops after ten errors. The ones it printed, and the Linux-only symbols past that cutoff:
+The server builds for `darwin/arm64` and `darwin/amd64` with cgo off. Each difference from Linux is a `_darwin.go` file; on Linux each conversion is the identity, and the compiled Linux server is the same except `rename` and `statfs` (`just sizes-diff`).
 
-- `dir.go` copies `os.FileInfo.Sys()` as `*syscall.Stat_t` and reads `Atim`, `Mtim`, `Ctim`. On Darwin those Go fields are `Atimespec`, `Mtimespec`, `Ctimespec`, and `Birthtimespec`. `attr.go` reads the same `Atim` names on `unix.Stat_t`, which uses the same Darwin names. The C struct spells them `st_atimespec` and so on. `Birthtimespec` has no field on this wire.
-- `unix.Statfs_t` has no `Namelen` or `Frsize` (`attr.go` `statfs`).
-- `unix.UTIME_OMIT` and `unix.UTIME_NOW` are undefined (`attr.go`).
-- `unix.Renameat2` and `unix.RENAME_NOREPLACE` are undefined (`dir.go`). `renameatx_np(2)` is the rename that takes flags. `RENAME_EXCL` and `RENAME_SWAP` cover `RENAME_NOREPLACE` and `RENAME_EXCHANGE`.
-- `setattr` on an open handle builds a `/proc/self/fd/N` path (`attr.go`). That path is Linux.
-- `unix.CopyFileRange`, `unix.Splice`, and `F_SETPIPE_SZ` exist in `golang.org/x/sys` v0.49.0 for Linux and are absent from its Darwin files. The compiler had already stopped before them.
-
-A first server maps the two rename flags, copies a byte range with `read` and `write`, serves `/raw` as a buffered copy, and keeps HTTP, the websocket, and FlatBuffers as they are.
-
-APFS is case-insensitive by default, and it normalizes names. A Linux client assumes case-sensitive bytes. `A` and `a` collide, a case-only rename does not behave as it does on ext4, and two names that differ by normalization can be one directory entry. Query the volume with `pathconf(_PC_CASE_SENSITIVE)` or `getattrlist`, and advertise the result on the handshake, so a mount can show what it was given.
+- The wire keeps the Linux numbers for errno, open flags, and rename flags. One table in `internal/wire` converts both ways; the Mac client uses it too, which fixed its open flags: Darwin `O_TRUNC` (`0x400`) was read as Linux `O_APPEND`, and Darwin `O_CREAT` as `O_TRUNC`.
+- `renameatx_np(RENAME_EXCL)` is the no-replace rename. `statfs` reports 255 as the name limit and the block size as the fragment size. `UTIME_NOW` and `UTIME_OMIT` are the `sys/stat.h` values. `setattr` on a handle finds its path with `fcntl(F_GETPATH)` and sets the times through that path. A rename between the two calls puts the times on the file that now has that path. A call on the descriptor (`futimens` or `fsetattrlist`) closes that gap; x/sys v0.49.0 has neither on Darwin, and `futimes` drops the nanoseconds. Revisit with the x/sys upgrade.
+- `/raw` is a buffered copy: one read into a buffer that has room for the reply header, then one send. `copyfilerange` is a `pread`/`pwrite` loop.
+- APFS finds one file by many spellings (case, and NFC or NFD). The inode map keys on the stored name from `F_GETPATH`, not on the name in the request. A file with more than one hard link keeps the request name, because `F_GETPATH` can name another link. The new name of a rename is used as sent, so a case-only rename works. No handshake field was needed. Whether `F_GETPATH` gives the stored spelling on APFS is checked by the `macos` CI job (`key_darwin_test.go`).
 
 `fsync` in `internal/local` is `os.File.Sync`. On Darwin that is `fcntl(F_FULLFSYNC)` (`internal/poll/fd_fsync_darwin.go` in the Go tree), which pushes to the platter. It falls back to `fsync` when the volume returns `ENOTSUP`, as some SMB mounts do. A raw `unix.Fsync` does not. `F_FULLFSYNC` is slow, so the server stays on `Sync` and does not grow a second call. The mount side is the other half: an FSKit mount may never deliver that `fsync`, so the durable call on the server only runs when the bridge actually sends `FUSE_FSYNC`.
 
@@ -198,7 +193,16 @@ setsockopt(source_fd, SOL_SOCKET, SO_RELAY,
            &destination_fd, sizeof(destination_fd));
 ```
 
+### macOS server run
+
+Recorded 2026-12-12.
+
+- Built and unit-tested on Linux. The Darwin builds compile, and `go vet` passes for every package on both arches. The Darwin unit tests run only in the `macos` CI job; that job has not run on this branch yet.
+- No Mac run yet: no Linux or Mac mount on a Mac server, no `/raw` throughput against the envelope, no case-insensitive volume check by hand. These are the T9 checks of `goals/macos-server/plan.md`.
+- Linux non-regression: `just sizes-diff e0c320f` shows 4 of 394 server functions changed, none on the read, write, lookup, readdir, or raw path. Benchmarks: see `goals/macos-server/evidence.md`.
+
 ### macOS client run
+
 
 Recorded 2026-12-09.
 

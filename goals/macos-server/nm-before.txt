@@ -1,0 +1,18 @@
+336 T fs-relay/internal/local.copyLoop
+997 t fs-relay/internal/local.create.func1
+1029 t fs-relay/internal/local.open.func1
+1023 T fs-relay/internal/local.(*Tree).Call
+357 T fs-relay/internal/local.writeAt
+360 T main.rawRead
+231 T main.rawReply
+173 T main.rawStatus
+533 T main.rawWrite
+293 T main.spliceIn
+293 T main.spliceOut
+750 T main.writeCall
+741 T main.wsBody
+cmd/fs-relay/raw.go:181:31: inlining call to errnoCode
+cmd/fs-relay/raw.go:184:6: can inline errnoCode
+internal/local/file.go:30:39: inlining call to openFlags
+internal/local/file.go:67:39: inlining call to openFlags
+internal/local/file.go:75:6: can inline openFlags

@@ -382,8 +382,8 @@ func TestLockGrantDropsCachedAttrAndBlob(t *testing.T) {
 	n := &node{c: f, k: k, ino: 5}
 	h := &handle{c: f, n: n, ino: 5, local: true}
 
-	n.remember(wire.Attr{Ino: 5, Size: 99})
-	k.rememberBlob(1, "db", 5, []byte("old"))
+	n.remember(k.epoch(), wire.Attr{Ino: 5, Size: 99})
+	k.rememberBlob(0, 1, "db", 5, []byte("old"))
 
 	var out fuse.FileLock
 	ask := &fuse.FileLock{Start: 0, End: 9, Typ: syscall.F_WRLCK}

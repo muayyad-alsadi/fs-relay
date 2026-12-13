@@ -85,6 +85,10 @@ func writeNamespaceErr(w http.ResponseWriter, ns string, err error) {
 // publishCall broadcasts directory cache evictions and lock-release wakes after a call.
 func publishCall(h *hub, tree *local.Tree, ns, method string, p wire.Params, err error) {
 	if err != nil {
+		if method == wire.Write {
+			// A failed write may still have stored some bytes.
+			h.evict(ns, tree.Changed(method, p))
+		}
 		if method == wire.Release {
 			if _, ok := tree.TookWake(ns, p); ok {
 				h.releaseAll(ns)
@@ -116,7 +120,7 @@ func writeCall(w http.ResponseWriter, res wire.Result, err error) {
 	}
 	var n syscall.Errno
 	if errors.As(err, &n) && n != 0 {
-		b, merr := wire.MarshalCallError(wire.Error{Code: uint32(n), Message: n.Error()})
+		b, merr := wire.MarshalCallError(wire.Error{Code: wire.ErrnoToWire(n), Message: n.Error()})
 		if merr != nil {
 			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 			return

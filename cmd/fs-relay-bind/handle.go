@@ -140,18 +140,20 @@ func (h *handle) Release(ctx context.Context) syscall.Errno {
 }
 
 func (h *handle) getattr(ctx context.Context, out *fuse.AttrOut) syscall.Errno {
+	var gen uint64
 	if h.n != nil {
 		if a, ok := h.n.cached(); ok {
 			h.n.fill(&out.Attr, a)
 			return 0
 		}
+		gen = h.n.k.epoch()
 	}
 	res, errno := h.call(ctx, wire.Getattr, wire.Params{})
 	if errno != 0 {
 		return errno
 	}
 	if h.n != nil {
-		h.n.remember(*res.Attr)
+		h.n.remember(gen, *res.Attr)
 		h.n.fill(&out.Attr, *res.Attr)
 		return 0
 	}
@@ -171,8 +173,10 @@ func (h *handle) setattr(ctx context.Context, in *fuse.SetAttrIn, out *fuse.Attr
 	}
 	p := setattrParams(in)
 	parent, name := uint64(0), ""
+	var gen uint64
 	if h.n != nil {
 		parent, name = h.n.ownPlace()
+		gen = h.n.k.epoch()
 	}
 	res, errno := h.call(ctx, wire.Setattr, p)
 	if errno != 0 {
@@ -182,7 +186,7 @@ func (h *handle) setattr(ctx context.Context, in *fuse.SetAttrIn, out *fuse.Attr
 		return errno
 	}
 	if h.n != nil {
-		h.n.remember(*res.Attr)
+		h.n.remember(gen, *res.Attr)
 		h.n.fill(&out.Attr, *res.Attr)
 		return 0
 	}
@@ -201,6 +205,7 @@ type dirHandle struct {
 	parent *node
 	c      caller
 	ino    uint64
+	gen    uint64
 	ents   []fuse.DirEntry
 	attrs  map[string]wire.Attr
 	i      int
@@ -229,9 +234,11 @@ func (d *dirHandle) Readdirent(ctx context.Context) (*fuse.DirEntry, syscall.Err
 }
 
 func (d *dirHandle) load(ctx context.Context) syscall.Errno {
+	var gen uint64
 	if d.parent != nil && d.parent.k != nil {
+		gen = d.parent.k.epoch()
 		if ents, ok := d.parent.k.dir(d.ino); ok {
-			d.store(ents)
+			d.store(gen, ents)
 			d.prefetch(ctx, ents)
 			d.prefetchDirs(ctx, ents)
 			return 0
@@ -241,13 +248,14 @@ func (d *dirHandle) load(ctx context.Context) syscall.Errno {
 	if err != nil {
 		return toErrno(err)
 	}
-	d.store(res.Entries)
+	d.store(gen, res.Entries)
 	d.prefetch(ctx, res.Entries)
 	d.prefetchDirs(ctx, res.Entries)
 	return 0
 }
 
-func (d *dirHandle) store(entries []wire.Dirent) {
+func (d *dirHandle) store(gen uint64, entries []wire.Dirent) {
+	d.gen = gen
 	d.ents = make([]fuse.DirEntry, len(entries))
 	d.attrs = make(map[string]wire.Attr, len(entries))
 	for i, e := range entries {
@@ -264,14 +272,14 @@ func (d *dirHandle) Lookup(ctx context.Context, name string, out *fuse.EntryOut)
 	}
 	if child := d.parent.GetChild(name); child != nil {
 		if cn, ok := child.Operations().(*node); ok {
-			cn.remember(a)
+			cn.remember(d.gen, a)
 			cn.fill(&out.Attr, a)
 		} else {
 			fillAttr(&out.Attr, a)
 		}
 		return child, 0
 	}
-	_, ino := d.parent.spawn(ctx, a, out)
+	_, ino := d.parent.spawn(ctx, d.gen, a, out)
 	return ino, 0
 }
 
