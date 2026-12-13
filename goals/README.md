@@ -28,19 +28,10 @@ This index tracks all goal packages under `goals/`, their execution mode (Indepe
 
 ## Summary
 - **Total Goals**: 11
-- 🟡 **Ready to Execute (Pending)**: 0 (0 independent ⚡, 0 unblocked 🔗)
-- 🔵 **In Progress (Claimed)**: 1
-- 🟢 **Implemented**: 9 (0 verified 📜, 6 unbound ○, 3 stale ⚠️, 0 unverified)
+- 🟡 **Ready to Execute (Pending)**: 1 (0 independent ⚡, 1 unblocked 🔗)
+- 🟢 **Implemented**: 10 (0 verified 📜, 7 unbound ○, 3 stale ⚠️, 0 unverified)
 - 🎯 **By Tier**: 0 immediate (Tier 1), 11 roadmap (Tier 2), 0 nice-to-have (Tier 3), 0 wont-fix (Tier 4)
-- 📋 **Execution Tasks Progress**: 68/77 completed (88%)
-
----
-
-## 🔵 In Progress (Claimed Goals)
-
-| Goal Package | Tier | Mode | Agent | Status & Note | Started |
-| :--- | :---: | :---: | :--- | :--- | :--- |
-| [`protocol-limits`](protocol-limits/goal.md) | `🗺️ Roadmap` | `⚡ Indep` | `@antigravity` | in progress | 0s ago |
+- 📋 **Execution Tasks Progress**: 76/77 completed (98%)
 
 ---
 
@@ -62,6 +53,7 @@ This index tracks all goal packages under `goals/`, their execution mode (Indepe
 | [`lock-robustness`](lock-robustness/goal.md) | `⚡ Indep` | 🚢 SHIP | stale ⚠️ | Evidence (evidence.md) | `146793f` |
 | [`ci-race`](ci-race/goal.md) | `⚡ Indep` | 🚢 SHIP | stale ⚠️ | Evidence (evidence.md) | `2c99c9e` |
 | [`macos-client`](macos-client/goal.md) | `⚡ Indep` | 🚢 SHIP | stale ⚠️ | Git Commit | `d49d47b` |
+| [`protocol-limits`](protocol-limits/goal.md) | `⚡ Indep` | 🚢 SHIP | unbound ○ | Git Commit | `8018730` |
 | [`duckdb-httpfs`](duckdb-httpfs/goal.md) | `⚡ Indep` | 🚢 SHIP | unbound ○ | Git Commit | `1c8b37e` |
 | [`sila-onboarding`](sila-onboarding/goal.md) | `⚡ Indep` | 🚢 SHIP | unbound ○ | Evidence (evidence.md) | `e991617` |
 | [`sqlite-rollback-journal`](sqlite-rollback-journal/goal.md) | `🔗 Dep` | 🚢 SHIP | unbound ○ | Evidence (evidence.md) | `eb5dd86` |
