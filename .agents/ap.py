@@ -19,6 +19,8 @@ and lookups resolve from $PWD.
 
 No setup: ap.py finds ansible.cfg next to itself, and it restarts with the
 Python of ansible-playbook if this Python cannot import Ansible.
+
+Speed: ap_hack.py makes a run start about 0.5 s faster; see its notes.
 """
 
 import io
@@ -57,11 +59,11 @@ def bootstrap():
 
 bootstrap()
 
-# imports after bootstrap(): they need ANSIBLE_CONFIG and the right Python
-from ansible._internal._errors import _error_utils  # noqa: E402
-from ansible.cli.playbook import PlaybookCLI  # noqa: E402
-from ansible.parsing.dataloader import DataLoader  # noqa: E402
-from ansible.playbook import Playbook  # noqa: E402
+# after bootstrap(): ap_hack imports Ansible, with its patches in place
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)  # `python -P` does not add the script folder
+from ap_hack import (  # noqa: E402
+    DataLoader, Playbook, PlaybookCLI, _error_utils, fast_exit)
 
 STDIN = '/dev/stdin'
 VIRTUAL = os.path.join(os.getcwd(), '<stdin>')  # never created
@@ -142,4 +144,4 @@ def main(argv):
 
 
 if __name__ == '__main__':
-    main(sys.argv[1:])
+    fast_exit(main, sys.argv[1:])
