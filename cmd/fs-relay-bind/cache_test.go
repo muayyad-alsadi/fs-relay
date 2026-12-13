@@ -201,7 +201,7 @@ func TestDirHandleContinuationEpochAndError(t *testing.T) {
 			"":   {Entries: []wire.Dirent{{Name: "a", Attr: wire.Attr{Ino: 2}}}, Next: "p2"},
 			"p2": {Entries: []wire.Dirent{{Name: "b", Attr: wire.Attr{Ino: 3}}}, Next: "p3"},
 		},
-		errs: map[string]error{"p3": &wire.Error{Code: uint32(syscall.ESTALE), Message: "stale"}},
+		errs: map[string]error{"p3": &wire.Error{Code: wire.ErrnoToWire(syscall.ESTALE), Message: "stale"}},
 	}
 	d := &dirHandle{parent: parent, c: c, ino: 1}
 	ctx := context.Background()
