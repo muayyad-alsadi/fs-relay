@@ -31,6 +31,9 @@ func handler(tree *local.Tree, h *hub) (http.Handler, *rawSet) {
 	mux.HandleFunc("GET /raw/{ns}", func(w http.ResponseWriter, r *http.Request) {
 		serveRaw(h, tree, set, min, max, w, r)
 	})
+	mux.HandleFunc("GET /http/{ns}/{path...}", func(w http.ResponseWriter, r *http.Request) {
+		serveHTTPFile(tree, w, r)
+	})
 	return withToken(h.token, mux), set
 }
 
@@ -67,6 +70,19 @@ func serve(h *hub, tree *local.Tree, w http.ResponseWriter, r *http.Request) {
 	res, err := tree.Call(r.Context(), req.Method, req.Params)
 	publishCall(h, tree, ns, req.Method, req.Params, err)
 	writeCall(w, res, err)
+}
+
+func validNamespace(tree *local.Tree, w http.ResponseWriter, r *http.Request) (string, bool) {
+	ns := r.PathValue("ns")
+	if err := wire.CheckNS(ns); err != nil {
+		http.Error(w, "bad namespace", http.StatusBadRequest)
+		return "", false
+	}
+	if err := tree.CheckNamespace(ns); err != nil {
+		writeNamespaceErr(w, ns, err)
+		return "", false
+	}
+	return ns, true
 }
 
 func writeNamespaceErr(w http.ResponseWriter, ns string, err error) {
