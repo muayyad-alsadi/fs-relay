@@ -39,8 +39,10 @@ Propose a new role when a job repeats, or when it needs care, as `go_move` does 
 ### 1. Literal Go edits (`text_replace`)
 
 Prefer `text_replace` over Ansible's `replace`. It runs all edits in one
-atomic batch, handles Go `{ }`, tabs, and backticks byte for byte, fails
-on 0 or 2+ matches, and reports `Changed 0` when already applied.
+atomic batch, handles Go `{ }`, tabs, and backticks byte for byte, and reports
+`Changed 0` when the new text is already present (add an `assert` if the new
+text could already appear elsewhere; otherwise it fails on 0 or 2+ matches of
+the old text).
 
 - **Short edits:** pass inline `old_text` and `new_text` with `!unsafe`.
 - **Large blocks:** cut old text into `$d/1.old`, write new text to

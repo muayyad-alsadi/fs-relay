@@ -112,18 +112,44 @@ func findInFunc(fn *ast.FuncDecl, name string) token.Pos {
 	if fn.Body == nil {
 		return token.NoPos
 	}
-	var found token.Pos
+	var hits []token.Pos
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
-		if found.IsValid() {
-			return false
-		}
-		if id, ok := n.(*ast.Ident); ok && id.Name == name {
-			found = id.Pos()
-			return false
-		}
+		hits = appendLocalDecl(hits, n, name)
 		return true
 	})
-	return found
+	if len(hits) != 1 {
+		return token.NoPos
+	}
+	return hits[0]
+}
+
+func appendLocalDecl(hits []token.Pos, n ast.Node, name string) []token.Pos {
+	switch s := n.(type) {
+	case *ast.AssignStmt:
+		if s.Tok == token.DEFINE {
+			return appendIdentExprs(hits, s.Lhs, name)
+		}
+	case *ast.RangeStmt:
+		if s.Tok == token.DEFINE {
+			return appendIdentExprs(hits, []ast.Expr{s.Key, s.Value}, name)
+		}
+	case *ast.ValueSpec:
+		for _, id := range s.Names {
+			if id.Name == name {
+				hits = append(hits, id.Pos())
+			}
+		}
+	}
+	return hits
+}
+
+func appendIdentExprs(hits []token.Pos, exprs []ast.Expr, name string) []token.Pos {
+	for _, e := range exprs {
+		if id, ok := e.(*ast.Ident); ok && id.Name == name {
+			hits = append(hits, id.Pos())
+		}
+	}
+	return hits
 }
 
 func findStructType(f *ast.File, typeName string) *ast.StructType {

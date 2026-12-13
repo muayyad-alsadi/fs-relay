@@ -146,6 +146,8 @@ class CallbackModule(CallbackBase):
             self._targets.append(s)
 
     def _record_target_from_task(self, res):
+        if res.get('_ansible_no_log') or res.get('censored') or getattr(self._task, 'no_log', False):
+            return
         args = getattr(self._task, 'args', None) or {}
         target = res.get('dest') or res.get('path') or args.get('dest') or args.get('path')
         if target:

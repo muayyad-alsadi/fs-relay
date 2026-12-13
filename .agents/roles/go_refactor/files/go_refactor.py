@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -185,6 +186,20 @@ def _codeaction_target(
     return path
 
 
+_EXTRACTED_FUNC_RE = re.compile(
+    r"^\+func\s+(?:\([^)]*\s+\*?([A-Za-z_]\w*)(?:\[[^\]]+\])?\)\s+)?([A-Za-z_]\w*)\(",
+    re.MULTILINE,
+)
+
+
+def _extracted_symbol(diff: str) -> str | None:
+    match = _EXTRACTED_FUNC_RE.search(diff)
+    if not match:
+        return None
+    recv, name = match.group(1), match.group(2)
+    return f"{recv}.{name}" if recv else name
+
+
 def _apply_codeaction(
     gopls: list[str], op: str, root: Path, target: str, req: dict[str, Any]
 ) -> None:
@@ -195,8 +210,9 @@ def _apply_codeaction(
     )
     if apply_proc.returncode != 0:
         raise RefactorError(apply_proc.stderr.strip() or apply_proc.stdout.strip())
-    if op in ("extract", "extract_method") and req.get("to"):
-        new_pos = _find_symbol_pos(root, path, "newFunction")
+    extracted = req.get("_extracted")
+    if op in ("extract", "extract_method") and req.get("to") and extracted:
+        new_pos = _find_symbol_pos(root, path, str(extracted))
         if new_pos is not None:
             _run_cmd([*gopls, "rename", "-w", f"{path}:{new_pos}", str(req["to"])], root)
 
@@ -224,6 +240,8 @@ def _do_codeaction(
     if not diff_proc.stdout.strip():
         return {"changed": False, "diff": ""}
     if not check:
+        if op in ("extract", "extract_method") and req.get("to"):
+            req = {**req, "_extracted": _extracted_symbol(diff_proc.stdout)}
         _apply_codeaction(gopls, op, root, target, req)
     return {"changed": True, "diff": diff_proc.stdout}
 

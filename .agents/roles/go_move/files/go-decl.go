@@ -91,9 +91,14 @@ func deleteDecl(name, path string, apply bool, out io.Writer) error {
 
 func cutRange(src []byte, start, end int) []byte {
 	if start > 0 && src[start-1] == '\n' {
-		start--
+		hasBlankBefore := start >= 2 && src[start-2] == '\n'
 		if end < len(src) && src[end] == '\n' {
+			if hasBlankBefore {
+				start--
+			}
 			end++
+		} else {
+			start--
 		}
 	} else if end < len(src) && src[end] == '\n' {
 		end++
