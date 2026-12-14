@@ -68,9 +68,10 @@ RFC 2119 and RFC 8174. When you depart from a SHOULD, say so and why in the PR.
     `go_restructure` directly as tasks in-process (`include_role` also works).
     Agents SHOULD prefer `text_replace` over `blockinfile` when comment
     markers are unwanted.
-  - Task vars: `go_move` (`go_src`, `go_dest`, `go_func`), `go_refactor`
-    (`op`, `path`, `symbol`?, `to`?, `lines`?, `expr`?, `root`?),
-    `go_restructure` (`pattern`+`goal`, or `script`; `paths`?, `root`?),
+  - Agents SHOULD prefer Go AST tasks over rewriting files: `go_move` (`go_src`, `go_dest`,
+    `go_func`), `go_refactor` (`op`: `rename`|`extract`|`imports`|`modernize`;
+    `path`, `symbol`?, `to`?, `lines`?, `expr`?, `root`?), `go_restructure`
+    (`gofmt -r` `pattern`+`goal`, or `rf` `script`; `paths`?, `root`?),
     `text_replace` (`edits`, `autofix`?, `replace_all`?).
   - Verifies idempotency automatically with `--check` (`--no-verify` to opt
     out). `copy` creates parent dirs and keeps literal `{{ }}`/`${{ }}`
