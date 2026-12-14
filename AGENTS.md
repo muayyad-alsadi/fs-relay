@@ -28,124 +28,6 @@ RFC 2119 and RFC 8174. When you depart from a SHOULD, say so and why in the PR.
     blocked, with the reason. A search that reads a pipe
     (`cmd | grep x`) passes. All configs call one script,
     `.agents/hooks/ripwire-first.py`; change the rule only there.
-- Agents MUST make all file creates, edits, refactors, and deletes
-  through `.agents/ap.py <<'YML'`. Do not fall back to native file-edit
-  or `rm` tools unless `ap.py` itself fails to run; if you depart, quote
-  the error in your report. See
-  [docs/agents/ansible.md](docs/agents/ansible.md) for details and `just
-  roles` for available roles.
-  - **One round trip:** put all related edits, deletes, and validations in
-    one batch.
-  - **Safe deletes:** MUST use `file: {path: P, state: absent}`, never
-    `rm -rf`.
-  - **Literal Go edits (fast, in-process):** use the `- text_replace:`
-    action directly (`old_text`/`new_text` with `!unsafe` for short,
-    unindented edits; `new_text: ""` deletes a block; `old`/`new` files +
-    `--cleanup "$d"` for large or indented multi-line blocks). Note that
-    YAML `!unsafe |2` strips 2 spaces past the parent key, so add leading
-    code spaces on top of that—or use `old`/`new` files instead of
-    counting spaces. `text_replace` runs in-process (~0.8 s), fails loudly
-    on 0 or 2+ matches (printing an indent-shift hint when only spaces
-    differ), and supports `validate: 'gofmt -e %s'` before atomic write.
-  - **Go refactors:** use `go_move` (move decls between files),
-    `go_refactor` (`rename`, `extract`, `extract_method`, `extract_var` /
-    `extract_const` via `lines`+`expr`, `inline`,
-    `remove_unused_param`, `invert_if`, `fill_struct`, `fill_switch`,
-    `imports`, `modernize`, `fix_all`), and `go_restructure` (`gofmt -r`
-    or `rsc.io/rf` `script`).
-  - **Validate vs `--verify`:** always pass `validate: 'gofmt -e %s'` on
-    `.go` `copy` and `text_replace` tasks (catches syntax errors before
-    `just test`). Pass `--verify` when a batch includes `lineinfile`,
-    `blockinfile`, `replace`, or AST refactors (`go_move`, `go_refactor`,
-    `go_restructure`); plain `.agents/ap.py <<'YML'` is enough for pure
-    `copy`/`text_replace`/`file` batches. During `--verify` pass 2, `ap.py`
-    automatically skips `assert` and read-only (`changed_when: false`)
-    `command`/`shell` tasks so they run only once.
-
-```bash
-# Fast literal Go edit + delete (in-process text_replace + per-edit gofmt)
-.agents/ap.py <<'YML'
-- text_replace:
-    edits:
-      - path: cmd/fs-relay/main.go
-        validate: 'gofmt -e %s'
-        old_text: !unsafe "\treturn err\n"
-        new_text: !unsafe "\treturn fmt.Errorf(\"open: %w\", err)\n"
-      - path: README.md
-        old_text: !unsafe "## Draft\n"
-        new_text: ""
-YML
-
-# Stateful batch (lineinfile, blockinfile, refactors): use --verify
-.agents/ap.py --verify <<'YML'
-- copy:
-    dest: internal/local/notes.go
-    force: false
-    validate: 'gofmt -e %s'
-    content: !unsafe |2
-      package local
-
-      const defaultPort = 8080
-  register: created
-- text_replace:
-    validate: 'gofmt -e %s'
-    edits:
-      - path: cmd/fs-relay/main.go
-        old_text: !unsafe "\treturn err\n"
-        new_text: !unsafe "\treturn fmt.Errorf(\"open: %w\", err)\n"
-- lineinfile: {path: .env, regexp: '^PORT=', line: 'PORT=8080', create: true}
-- blockinfile:
-    path: README.md
-    marker: '<!-- {mark} ap: notes -->'
-    insertafter: EOF
-    block: !unsafe |2
-      ## Notes
-- include_role: {name: go_move}
-  vars: {go_src: internal/local/file.go, go_dest: internal/local/file_linux.go, go_func: copyLoop}
-- include_role: {name: go_refactor}
-  vars: {op: rename, path: internal/local/file.go, symbol: 'openFile:p', to: path}
-- include_role: {name: go_restructure}
-  vars: {pattern: !unsafe 'interface{}', goal: any, paths: [internal/local]}
-- file: {path: tmp/old.txt, state: absent}
-- debug: {msg: "skipped optional step"}
-  when: false
-  register: optional_step
-- assert:
-    that:
-      - "created.changed or 'defaultPort = 8080' in lookup('file', 'internal/local/notes.go')"
-      - "'open: %w' in lookup('file', 'cmd/fs-relay/main.go')"
-      - "optional_step is skipped"
-    fail_msg: batch result mismatch
-YML
-```
-
-  - **Secondary — Go braces `{ }`, escaping & mixing Ansible variables:**
-    single `{ }` in Go (`struct{}{}`, `interface{}`) is safe inside
-    `!unsafe`, while double `{{ }}` (Go templates like `{{ .Host }}`) is
-    Jinja2 unless guarded:
-    - Pure literal Go code (no Ansible vars): wrap with `!unsafe '...'` or
-      `!unsafe |2`. For `replace`, escape with `regex_escape` and double
-      backslashes.
-    - Ansible vars + literal `{{ }}`: never use `!unsafe`; use
-      `{% raw %}...{% endraw %}` (short) or `template` with
-      `variable_start_string: '[['` / `variable_end_string: ']]'`.
-
-```bash
-.agents/ap.py --verify -e "port=8080" <<'YML'
-- lineinfile:
-    path: config.tmpl
-    search_string: !unsafe 'host={{ .Host }}'
-    line: "host={% raw %}{{ .Host }}{% endraw %}:{{ port }}"
-- replace:
-    path: cmd/fs-relay/main.go
-    regexp: '{{ old | regex_escape }}'
-    replace: '{{ new.replace("\\", "\\\\") }}'
-    validate: 'gofmt -e %s'
-  vars:
-    old: !unsafe 'fmt.Printf("host={{ .Host }}\n")'
-    new: !unsafe 'fmt.Printf("addr={{ .Host }}\n")'
-YML
-```
 - Sila searches shared memory: lessons, fixes, and decisions from past
   sessions in this project and in other projects. When you are stuck on an
   error, or before you design a fix, you MUST search Sila first. Another Go
@@ -158,6 +40,56 @@ YML
   memory, you MUST read [docs/agents/sila.md](docs/agents/sila.md).
 - Ripwire answers "where is it in this repo?". Sila answers "did we solve
   this before, in any project?". Use both before you search by hand.
+
+## Agent Tooling (aaah)
+
+- Agents MUST author file creates, edits, refactors, and deletes through
+  `aaah <<'JSONL'` (one JSON task per line; `pip3 install 'aaah[golang]'`) in
+  one planned, idempotent Ansible task list. Agents MUST NOT use ad-hoc inline
+  scripts, shell redirection, or built-in edit tools for those changes.
+- Agents MUST put every file change of the chore in one task list. A task list
+  can create, edit, move, and delete files, so agents MUST NOT split the chore
+  into several batches.
+- Agents MUST inspect related files with one shell command, and MUST NOT issue
+  one read call per file.
+- Agents MUST NOT write text before the first tool call or between tool calls.
+  Agents MUST finish the work and its verification, then send one final
+  summary.
+- Agents MUST NOT run `aaah --help`, `aaah --roles`, or `aaah --version`; this
+  section is complete.
+- Agents SHOULD log any failure departure in `docs/agents/failure-acks.md`.
+- **How `aaah` differs from `ansible-playbook`:**
+  - Accepts JSONL (`{...}` per line), named raw blocks (`<<< @name` …
+    `>>> @name` bound to any key via `"@key": "name"`), or bare YAML
+    (`- ...`) on stdin. Agents SHOULD prefer JSONL (one short task per file;
+    use `<<< @name` for multi-line or quote-heavy text).
+  - Runs `text_replace`, `copy`, `file`, `go_move`, `go_refactor`, and
+    `go_restructure` directly as tasks in-process (`include_role` also works).
+    Agents SHOULD prefer `text_replace` over `blockinfile` when comment
+    markers are unwanted.
+  - Task vars: `go_move` (`go_src`, `go_dest`, `go_func`), `go_refactor`
+    (`op`, `path`, `symbol`?, `to`?, `lines`?, `expr`?, `root`?),
+    `go_restructure` (`pattern`+`goal`, or `script`; `paths`?, `root`?),
+    `text_replace` (`edits`, `autofix`?, `replace_all`?).
+  - Verifies idempotency automatically with `--check` (`--no-verify` to opt
+    out). `copy` creates parent dirs and keeps literal `{{ }}`/`${{ }}`
+    when no Ansible vars apply; both `copy` and `text_replace` validate
+    `.go`/`.py`/`.json`/`.yml`/`.xml`/`.svg`/`.ini` before write
+    (`validate: false` to opt out).
+  - `go_move` auto-creates missing `go_dest` with the source package and
+    updates imports cleanly.
+  - Stores retry and undo state outside the repo (`aaah --retry
+    [--from-failed]`, `aaah undo`) so `git status` stays clean.
+- Most used tasks, one batch:
+
+  ```bash
+  aaah <<'JSONL'
+  {"copy": {"dest": "docs/note.md", "content": "# Note\n"}}
+  {"text_replace": {"edits": [{"path": "cmd/app/main.go", "old_text": "\treturn err\n", "new_text": "\treturn fmt.Errorf(\"open: %w\", err)\n"}]}}
+  {"go_refactor": {"op": "rename", "path": "internal/local/file.go", "symbol": "Tree.WriteAt", "to": "writeAt"}}
+  JSONL
+  ```
+<!-- /aaah -->
 
 ## Project
 

@@ -1,149 +1,75 @@
-# `ap`: act with Ansible tasks
+# `aaah` Reference (Go)
 
-**Make all file creates, edits, Go refactors, and deletes through
-`.agents/ap.py <<'YML'`.** Use `- text_replace:` (in-process, ~0.8 s) for
-literal edits and `go_move` / `go_refactor` / `go_restructure` for Go
-refactors.
+`aaah` runs idempotent Ansible task lists for authoring code edits, creates,
+refactors, and deletes (`pip3 install 'aaah[golang]'`). Bundled roles and their
+vars are listed below; do not run `aaah --roles`.
 
-See [AGENTS.md](../../AGENTS.md) for the repo rules.
+## `aaah`-Specific Behavior
 
-## Run, validate, and verify
+- **JSONL, raw blocks, or bare YAML on stdin:** pipe one JSON object per line
+  (`aaah <<'JSONL'`), named raw blocks (`<<< @name` … `>>> @name` bound to any
+  key via `"@key": "name"`), or `- ...` YAML tasks (`aaah <<'YML'`).
+  Full playbooks also work.
+- **One list per chore:** put every file change in one task list.
+- **Direct fast actions:** use `text_replace`, `copy`, `file`, `go_move`,
+  `go_refactor`, and `go_restructure` directly (`include_role` also works).
+  Prefer `text_replace` over `blockinfile` unless comment markers are wanted.
+- **Automatic idempotency check:** every run applies, then reruns `--check`
+  and exits 2 if any task still changes (`--no-verify` or `AAAH_NO_VERIFY=1` to opt out).
+- **Token-minimal output:** clean runs print one line (`changed N, ok N, skipped 0, failed 0`).
+- **Auto-validation & auto-mkdir:** `copy` creates missing parent directories and
+  keeps literal `{{ }}` / `${{ }}` untouched unless Ansible vars are in scope.
+  Both `copy` and `text_replace` validate `.py`, `.go`, `.json`, `.yml`,
+  `.xml`, `.svg`, and `.ini` before atomic write (`validate: false` to opt out).
+- **External state & recovery:** failed stdin batches and `text_replace`/`copy`
+  undo snapshots stay outside the repo (`aaah --retry [--from-failed]`, `aaah undo [--list]`).
 
-- **Plain run vs `--verify`:** use `.agents/ap.py <<'YML'` for pure
-  `copy`, `text_replace`, and `file` batches (atomic `count == 1` +
-  `validate:` already guards them). Use `.agents/ap.py --verify <<'YML'`
-  when a batch includes `lineinfile`, `blockinfile`, `replace`, or AST
-  refactors (`--verify` reruns `--check` in the same process, automatically
-  skipping `assert` and read-only `changed_when: false` `command`/`shell`
-  tasks, and fails with exit 2 if anything still changes).
-- **Quote the tag:** always use `<<'YML'` so the shell does not expand
-  `$` or backticks.
-- **Flags:** `--check --diff` (preview), `-e k=v` (vars), `--cleanup "$d"`
-  (deletes temp dir `$d` when done), or `.agents/ap.py site.yml`.
-- **Safe deletes:** use `file: {path: P, state: absent}`, never `rm -rf`.
-- **Always validate Go files:** pass `validate: 'gofmt -e %s'` on `.go`
-  `copy` and `text_replace` tasks (and `python3 -m json.tool %s` /
-  `xmllint --noout %s` for JSON/XML). Failed validation rolls back
-  before touching the target file.
+## Bundled Roles
 
-<!-- BEGIN ap: roles -->
-## Reuse with roles
-
-A role does a job that a few inline tasks cannot do safely. Use one with `include_role` and its vars (see the example in AGENTS.md). `just roles` prints this list; `just roles-doc` writes it here.
-
-Propose a new role when a job repeats, or when it needs care, as `go_move` does for a Go function. Put it in `.agents/roles/NAME/`: `meta/argument_specs.yml` (a `short_description` and the vars, so `just roles` lists it), `tasks/main.yml`, a helper in `files/`, and `tests/test.yml` (run by `just test-agents`). Ask the user before you add it. When the user agrees, add it, run `just test-agents`, and then run `just roles-doc`.
-
-- `go_move`: Move one Go function or method to another Go file. Vars: `go_dest`, `go_func`, `go_src`.
-- `go_refactor`: Refactor Go code across the module with gopls and go fix. Vars: `expr`?, `lines`?, `op`, `path`, `root`?, `symbol`?, `to`?.
-- `go_restructure`: Rewrite Go code patterns with gofmt -r or rsc.io/rf. Vars: `goal`?, `paths`?, `pattern`?, `root`?, `script`?.
-- `text_replace`: Replace literal text byte for byte (inline or from files); fails on 0 or 2+ matches. Vars: `edits`, `validate`?.
-<!-- END ap: roles -->
+- `text_replace`: literal byte-for-byte edits.
+  Vars: `edits`, `validate`?, `autofix`?, `atomic`?, `replace_all`?.
+- `go_move`: move one Go function or method to another file, creating the
+  destination and fixing imports. Vars: `go_src`, `go_dest`, `go_func`.
+- `go_refactor`: module-wide Go AST refactor with `gopls` and `go fix`.
+  Vars: `op`, `path`, `symbol`?, `to`?, `lines`?, `expr`?, `root`?.
+- `go_restructure`: rewrite Go code patterns with `gofmt -r` or `rsc.io/rf`.
+  Vars: `pattern`?, `goal`?, `paths`?, `script`?, `root`?.
 
 ## Recipes
 
-### 1. Literal Go edits (`text_replace`)
-
-Use the direct `- text_replace:` action (in-process; skips role and
-subprocess overhead). It runs all edits in one atomic batch, handles Go
-`{ }`, tabs, and backticks byte for byte, validates modified files before
-replacing them when `validate:` is set, and reports `Changed 0` when the
-new text is already present (otherwise failing loudly on 0 or 2+ matches).
-
-- **Short, unindented edits:** pass inline `old_text` and `new_text` with
-  `!unsafe`. To delete a block, set `new_text: ""` (or `new_text: !unsafe ""`).
-- **Large or indented multi-line blocks:** write exact bytes to `$d/1.old`
-  and `$d/1.new`, pass `old` and `new`, and add `--cleanup "$d"`. YAML
-  `!unsafe |2` strips 2 spaces past the parent key (`old_text:`), so
-  leading code spaces must be added on top of that (`key_col + 2 +
-  code_indent`). On a 0-match failure, `text_replace` prints an
-  indent-shift hint when shifting spaces yields a unique match.
+### 1. Literal edits & file creation (`text_replace`, `copy`, `file`)
 
 ```bash
-.agents/ap.py <<'YML'
-- text_replace:
-    validate: 'gofmt -e %s'
-    edits:
-      - path: cmd/fs-relay/main.go
-        old_text: !unsafe "\treturn err\n"
-        new_text: !unsafe "\treturn fmt.Errorf(\"open: %w\", err)\n"
-      - path: cmd/fs-relay/main.go
-        old_text: !unsafe "\t// old note\n"
-        new_text: ""
-YML
+aaah <<'JSONL'
+{"copy": {"dest": "docs/status.html", "content": "<title>{{ .Title }}</title>\n"}}
+{"text_replace": {"autofix": true, "edits": [{"path": "cmd/app/main.go", "old_text": "\treturn err\n", "new_text": "\treturn fmt.Errorf(\"open: %w\", err)\n"}, {"path": "README.md", "old_text": "## Draft\n", "new_text": ""}]}}
+{"file": {"path": "old/notes.txt", "state": "absent"}}
+JSONL
 ```
 
-### 2. Go refactors (`go_move`, `go_refactor`, `go_restructure`)
+JSON strings are literal: `\n` is a newline, `\t` is a tab, `\"` is a quote, and
+`{{ }}` needs no `!unsafe`. That is why JSONL is the default for tasks that
+embed Go code.
 
-All three support `--check`, report `Changed 0` on a second run, and
-auto-run pinned `gopls`/`rf` via `go run` when not on `PATH`. Pass Go
-symbol names (`Func`, `Type`, `Type.Method`, `Type.Field`, `Func:var`,
-`Type.Method:var`), line ranges (`40-55`), or `lines` + `expr` (e.g.
-`lines: '13', expr: 'x * 2'` for `extract_var`/`extract_const`).
+### 2. Go AST refactors (`go_move`, `go_refactor`, `go_restructure`)
+
+Symbols accept `Func`, `Type`, `Type.Method`, `Type.Field`, `Func:var`, or
+`Type.Method:var`.
 
 ```bash
-.agents/ap.py --verify <<'YML'
-# move same-package declarations between files
-- include_role: {name: go_move}
-  vars: {go_src: internal/local/file.go, go_dest: internal/local/file_linux.go, go_func: copyLoop}
-# scope- and type-aware refactors across the module (gopls / go fix)
-- include_role: {name: go_refactor}
-  vars: {op: rename, path: internal/local/file.go, symbol: 'Tree.WriteAt', to: writeAt}
-- include_role: {name: go_refactor}
-  vars: {op: remove_unused_param, path: internal/local/file.go, symbol: 'openFile:flags'}
-- include_role: {name: go_refactor}
-  vars: {op: extract, path: internal/local/file.go, lines: '40-55', to: openNoFollow}
-- include_role: {name: go_refactor}
-  vars: {op: invert_if, path: internal/local/file.go, lines: '25'}
-- include_role: {name: go_refactor}
-  vars: {op: inline, path: internal/local/file.go, lines: '18:10'}
-- include_role: {name: go_refactor}
-  vars: {op: fill_struct, path: internal/local/file.go, lines: '30:12'}
-- include_role: {name: go_refactor}
-  vars: {op: fill_switch, path: internal/local/file.go, lines: '60:2'}
-- include_role: {name: go_refactor}
-  vars: {op: imports, path: internal/local/file.go}
-- include_role: {name: go_refactor}
-  vars: {op: modernize, path: './internal/local'}
-# pattern rewrites: gofmt -r (fast) or rsc.io/rf script (type-aware)
-- include_role: {name: go_restructure}
-  vars: {pattern: !unsafe 'interface{}', goal: any, paths: [internal/local]}
-- include_role: {name: go_restructure}
-  vars:
-    script: !unsafe |2
-      ex {
-        import "fmt"
-        var err error
-        fmt.Errorf("%v", err) -> fmt.Errorf("%w", err)
-      }
-YML
+aaah <<'JSONL'
+{"go_move": {"go_src": "internal/local/file.go", "go_dest": "internal/local/file_linux.go", "go_func": "copyLoop"}}
+{"go_refactor": {"op": "rename", "path": "internal/local/file.go", "symbol": "Tree.WriteAt", "to": "writeAt"}}
+{"go_refactor": {"op": "extract", "path": "internal/local/file.go", "lines": "40-55", "to": "openNoFollow"}}
+{"go_refactor": {"op": "imports", "path": "internal/local/file.go"}}
+{"go_refactor": {"op": "modernize", "path": "./internal/local"}}
+{"go_restructure": {"pattern": "interface{}", "goal": "any", "paths": ["internal/local"]}}
+JSONL
 ```
 
-### 3. Built-in modules, Go braces, and escaping (secondary)
+### 3. Literal braces with Ansible variables
 
-| Module | Use for |
-| --- | --- |
-| `copy` | New file (`force: false`, `content: !unsafe \|2`, `validate: 'gofmt -e %s'`) |
-| `lineinfile` | Single key/line (`regexp:` + `line:`, or `search_string:` for literal) |
-| `blockinfile` | Managed block (`marker: '<!-- {mark} ap: NAME -->'`, `insertafter:`) |
-| `replace` | Regex across all matches (needs `regex_escape` for literal text) |
-| `file` | `state: directory\|absent\|link\|touch` |
-
-Go single braces (`struct{}{}`, `interface{}`) are safe inside `!unsafe`.
-When mixing Ansible vars with Go template `{{ }}` (do not use `!unsafe`):
-
-```bash
-.agents/ap.py --verify -e "port=8080" <<'YML'
-- lineinfile:
-    path: config.tmpl
-    search_string: !unsafe 'host={{ .Host }}'
-    line: "host={% raw %}{{ .Host }}{% endraw %}:{{ port }}"
-- replace:
-    path: cmd/fs-relay/main.go
-    regexp: '{{ old | regex_escape }}'
-    replace: '{{ new.replace("\\", "\\\\") }}'
-    validate: 'gofmt -e %s'
-  vars:
-    old: !unsafe 'fmt.Printf("host={{ .Host }}\n")'
-    new: !unsafe 'fmt.Printf("addr={{ .Host }}\n")'
-YML
-```
+In JSONL, `{{ }}` inside a JSON string stays literal; no `!unsafe` is needed.
+In YAML, wrap literal `{{ }}` in `!unsafe` or `{% raw %}...{% endraw %}` when
+`-e` or task `vars` are in scope. Literal `replace` needs
+`{{ old | regex_escape }}` and doubled backslashes.
