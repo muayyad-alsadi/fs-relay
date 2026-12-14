@@ -27,7 +27,7 @@ var operations = map[string]op{
 	wire.Release:       release,
 	wire.Opendir:       opendir,
 	wire.Readdir:       readdir,
-	wire.Releasedir:    release,
+	wire.Releasedir:    releasedir,
 	wire.Unlink:        unlink,
 	wire.Rmdir:         rmdir,
 	wire.Rename:        rename,

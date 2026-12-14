@@ -3,11 +3,14 @@ package local
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
 	"fs-relay/internal/wire"
 
@@ -68,7 +71,7 @@ func TestReadsSkipsWhatItCannotTake(t *testing.T) {
 	if len(got.Blobs) != 1 || got.Blobs[0].Inode != small.Attr.Ino || string(got.Blobs[0].Data) != "hi" {
 		t.Fatalf("blobs %+v", got.Blobs)
 	}
-	err := callErr(t, tr, wire.Reads, wire.Params{Inodes: make([]uint64, wire.MaxReads+1)})
+	err := callErr(t, tr, wire.Reads, wire.Params{Inodes: make([]uint64, wire.MaxReadBatch+1)})
 	if !errors.Is(err, wire.ErrParams) {
 		t.Fatalf("reads: %v", err)
 	}
@@ -639,5 +642,261 @@ func TestMapRootOpenErrPreservesServerErrors(t *testing.T) {
 				t.Fatalf("mapRootOpenErr(%v) = %v, want %v", tc.err, got, tc.want)
 			}
 		})
+	}
+}
+
+func seedDirFiles(t *testing.T, dir string, count int) map[string]struct{} {
+	t.Helper()
+	want := make(map[string]struct{}, count)
+	for i := range count {
+		name := fmt.Sprintf("f-%05d", i)
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		want[name] = struct{}{}
+	}
+	return want
+}
+
+func assertCursorCount(t *testing.T, tr *Tree, want int) {
+	t.Helper()
+	tr.cmu.Lock()
+	n := len(tr.cursors)
+	tr.cmu.Unlock()
+	if n != want {
+		t.Fatalf("open cursors = %d, want %d", n, want)
+	}
+}
+
+func collectAllPages(t *testing.T, tr *Tree, ino uint64, client string) (map[string]struct{}, int) {
+	t.Helper()
+	got := map[string]struct{}{}
+	cursor := ""
+	pages := 0
+	for {
+		res := call(t, tr, wire.Readdir, wire.Params{Inode: ino, Cursor: cursor, Client: client})
+		pages++
+		for _, e := range res.Entries {
+			if _, dup := got[e.Name]; dup {
+				t.Fatalf("duplicate entry %q", e.Name)
+			}
+			got[e.Name] = struct{}{}
+		}
+		if res.Next == "" {
+			return got, pages
+		}
+		cursor = res.Next
+	}
+}
+
+func TestReaddirPagination(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		count     int
+		pageMax   int
+		pageBytes int
+		wantPages int
+	}{
+		{name: "empty", count: 0, pageMax: 10, pageBytes: 64 << 10, wantPages: 1},
+		{name: "single page", count: 5, pageMax: 10, pageBytes: 64 << 10, wantPages: 1},
+		{name: "exact boundary", count: 10, pageMax: 10, pageBytes: 64 << 10, wantPages: 1},
+		{name: "multi page count", count: 25, pageMax: 10, pageBytes: 64 << 10, wantPages: 3},
+		{name: "multi page bytes", count: 10, pageMax: 100, pageBytes: 250, wantPages: 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr, root := newTree(t)
+			tr.pageMax = tc.pageMax
+			tr.pageBytes = tc.pageBytes
+			want := seedDirFiles(t, filepath.Join(root, "demo"), tc.count)
+			got, pages := collectAllPages(t, tr, 1, "c1")
+			if pages != tc.wantPages || len(got) != len(want) {
+				t.Fatalf("pages=%d (want %d), entries=%d (want %d)", pages, tc.wantPages, len(got), len(want))
+			}
+			assertCursorCount(t, tr, 0)
+		})
+	}
+}
+
+func TestReaddirCursorLifecycle(t *testing.T) {
+	tr, root := newTree(t)
+	tr.pageMax = 2
+	tr.cursorCap = 2
+	tr.cursorTTL = 10 * time.Second
+	var nowSec atomic.Int64
+	nowSec.Store(1000)
+	tr.now = func() time.Time { return time.Unix(nowSec.Load(), 0) }
+	if err := os.Mkdir(filepath.Join(root, "other"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	seedDirFiles(t, filepath.Join(root, "demo"), 6)
+	sub := call(t, tr, wire.Mkdir, wire.Params{Inode: 1, Name: "sub"})
+
+	// Malformed and unknown cursors.
+	if got := errnoOf(t, callErr(t, tr, wire.Readdir, wire.Params{Inode: 1, Cursor: "bad"})); got != syscall.EINVAL {
+		t.Fatalf("malformed = %v, want EINVAL", got)
+	}
+	unknown := strings.Repeat("a", 32)
+	if got := errnoOf(t, callErr(t, tr, wire.Readdir, wire.Params{Inode: 1, Cursor: unknown})); got != syscall.ESTALE {
+		t.Fatalf("unknown = %v, want ESTALE", got)
+	}
+
+	// Isolation: wrong ns, wrong inode, wrong client return EINVAL without dropping the cursor.
+	p1 := call(t, tr, wire.Readdir, wire.Params{Inode: 1, Client: "c1"})
+	if p1.Next == "" {
+		t.Fatal("expected cursor")
+	}
+	for _, p := range []wire.Params{
+		{Namespace: "other", Inode: 1, Cursor: p1.Next, Client: "c1"},
+		{Namespace: "demo", Inode: sub.Attr.Ino, Cursor: p1.Next, Client: "c1"},
+		{Namespace: "demo", Inode: 1, Cursor: p1.Next, Client: "c2"},
+	} {
+		if got := errnoOf(t, callErr(t, tr, wire.Readdir, p)); got != syscall.EINVAL {
+			t.Fatalf("mismatch %+v = %v, want EINVAL", p, got)
+		}
+	}
+	// Early release drops the cursor cleanly.
+	call(t, tr, wire.Releasedir, wire.Params{Inode: 1, Cursor: p1.Next, Client: "c1"})
+	assertCursorCount(t, tr, 0)
+	if got := errnoOf(t, callErr(t, tr, wire.Readdir, wire.Params{Inode: 1, Cursor: p1.Next, Client: "c1"})); got != syscall.ESTALE {
+		t.Fatalf("after release = %v, want ESTALE", got)
+	}
+
+	// Cap eviction: 3rd cursor evicts the oldest.
+	cA := call(t, tr, wire.Readdir, wire.Params{Inode: 1, Client: "c1"}).Next
+	nowSec.Add(1)
+	cB := call(t, tr, wire.Readdir, wire.Params{Inode: 1, Client: "c2"}).Next
+	nowSec.Add(1)
+	cC := call(t, tr, wire.Readdir, wire.Params{Inode: 1, Client: "c1"}).Next
+	assertCursorCount(t, tr, 2)
+	if got := errnoOf(t, callErr(t, tr, wire.Readdir, wire.Params{Inode: 1, Cursor: cA, Client: "c1"})); got != syscall.ESTALE {
+		t.Fatalf("evicted = %v, want ESTALE", got)
+	}
+
+	// ReleaseClient drops c1's cursor but leaves c2's cursor intact.
+	tr.ReleaseClient("demo", "c1")
+	if got := errnoOf(t, callErr(t, tr, wire.Readdir, wire.Params{Inode: 1, Cursor: cC, Client: "c1"})); got != syscall.ESTALE {
+		t.Fatalf("after ReleaseClient = %v, want ESTALE", got)
+	}
+
+	// TTL expiry drops c2's cursor.
+	nowSec.Add(15)
+	if got := errnoOf(t, callErr(t, tr, wire.Readdir, wire.Params{Inode: 1, Cursor: cB, Client: "c2"})); got != syscall.ESTALE {
+		t.Fatalf("expired = %v, want ESTALE", got)
+	}
+}
+
+func TestReaddirsBudgetSkipsOversized(t *testing.T) {
+	tr, root := newTree(t)
+	small := call(t, tr, wire.Mkdir, wire.Params{Inode: 1, Name: "small"})
+	big := call(t, tr, wire.Mkdir, wire.Params{Inode: 1, Name: "big"})
+	seedDirFiles(t, filepath.Join(root, "demo", "small"), 3)
+	seedDirFiles(t, filepath.Join(root, "demo", "big"), wire.MaxReaddirsEntries+5)
+
+	got := call(t, tr, wire.Readdirs, wire.Params{Inodes: []uint64{big.Attr.Ino, small.Attr.Ino}})
+	if len(got.Listings) != 1 || got.Listings[0].Inode != small.Attr.Ino || len(got.Listings[0].Entries) != 3 {
+		t.Fatalf("listings = %+v, want only small dir (3 entries)", got.Listings)
+	}
+}
+
+func TestReadFitDirRejectsOverBudgetFirstEntry(t *testing.T) {
+	tr, root := newTree(t)
+	sub := call(t, tr, wire.Mkdir, wire.Params{Inode: 1, Name: "tiny"})
+	if err := os.WriteFile(filepath.Join(root, "demo", "tiny", strings.Repeat("x", 120)), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := readFitDir(tr, "demo", sub.Attr.Ino, 10, 64); ok {
+		t.Fatal("readFitDir accepted a directory whose first entry exceeded maxBytes")
+	}
+}
+
+func TestReadsPacksBeyondOld32Cap(t *testing.T) {
+	tr, root := newTree(t)
+	const count = 40
+	inodes := make([]uint64, 0, count)
+	for i := range count {
+		name := fmt.Sprintf("tiny-%03d", i)
+		if err := os.WriteFile(filepath.Join(root, "demo", name), []byte("ok"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		res := call(t, tr, wire.Lookup, wire.Params{Inode: 1, Name: name})
+		inodes = append(inodes, res.Attr.Ino)
+	}
+	got := call(t, tr, wire.Reads, wire.Params{Inodes: inodes})
+	if len(got.Blobs) != count {
+		t.Fatalf("blobs = %d, want %d", len(got.Blobs), count)
+	}
+}
+
+func TestReaddirRenameBetweenPages(t *testing.T) {
+	for _, recreate := range []bool{false, true} {
+		name := "rename"
+		if recreate {
+			name = "rename-and-recreate-old"
+		}
+		t.Run(name, func(t *testing.T) {
+			tr, root := newTree(t)
+			tr.pageMax = 2
+			oldDir := call(t, tr, wire.Mkdir, wire.Params{Inode: 1, Name: "old"})
+			seedDirFiles(t, filepath.Join(root, "demo", "old"), 6)
+			p1 := call(t, tr, wire.Readdir, wire.Params{Inode: oldDir.Attr.Ino, Client: "c1"})
+			if p1.Next == "" {
+				t.Fatal("expected multi-page cursor")
+			}
+			call(t, tr, wire.Rename, wire.Params{Inode: 1, Name: "old", NewInode: 1, NewName: "moved"})
+			recreatedInos := map[uint64]bool{}
+			if recreate {
+				fresh := call(t, tr, wire.Mkdir, wire.Params{Inode: 1, Name: "old"})
+				seedDirFiles(t, filepath.Join(root, "demo", "old"), 6)
+				for _, e := range call(t, tr, wire.Readdir, wire.Params{Inode: fresh.Attr.Ino}).Entries {
+					recreatedInos[e.Ino] = true
+				}
+			}
+			verifyRenamedPages(t, tr, oldDir.Attr.Ino, p1.Next, recreatedInos)
+		})
+	}
+}
+
+func verifyRenamedPages(t *testing.T, tr *Tree, dirIno uint64, cursor string, forbidden map[uint64]bool) {
+	t.Helper()
+	for cursor != "" {
+		res := call(t, tr, wire.Readdir, wire.Params{Inode: dirIno, Cursor: cursor, Client: "c1"})
+		for _, e := range res.Entries {
+			if forbidden[e.Ino] {
+				t.Fatalf("child %q got inode %d from recreated old directory", e.Name, e.Ino)
+			}
+			look := call(t, tr, wire.Lookup, wire.Params{Inode: dirIno, Name: e.Name})
+			if look.Attr.Ino != e.Ino {
+				t.Fatalf("child %q inode %d != moved lookup inode %d", e.Name, e.Ino, look.Attr.Ino)
+			}
+		}
+		cursor = res.Next
+	}
+}
+
+func TestReaddirCursorScheduledExpiry(t *testing.T) {
+	tr, root := newTree(t)
+	tr.pageMax = 2
+	tr.cursorTTL = 20 * time.Millisecond
+	seedDirFiles(t, filepath.Join(root, "demo"), 6)
+	p1 := call(t, tr, wire.Readdir, wire.Params{Inode: 1})
+	if p1.Next == "" {
+		t.Fatal("expected cursor")
+	}
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		tr.cmu.Lock()
+		n := len(tr.cursors)
+		tr.cmu.Unlock()
+		if n == 0 {
+			return
+		}
+		select {
+		case <-tick.C:
+		case <-deadline.C:
+			t.Fatalf("abandoned cursor not reaped; %d still open", n)
+		}
 	}
 }

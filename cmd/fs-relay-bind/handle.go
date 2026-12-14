@@ -209,6 +209,9 @@ type dirHandle struct {
 	ents   []fuse.DirEntry
 	attrs  map[string]wire.Attr
 	i      int
+	next   string
+	err    syscall.Errno
+	paged  bool
 	loaded bool
 }
 
@@ -220,13 +223,21 @@ var (
 )
 
 func (d *dirHandle) Readdirent(ctx context.Context) (*fuse.DirEntry, syscall.Errno) {
+	if d.err != 0 {
+		return nil, d.err
+	}
 	if !d.loaded {
 		if errno := d.load(ctx); errno != 0 {
 			return nil, errno
 		}
 	}
-	if d.i >= len(d.ents) {
-		return nil, 0
+	for d.i >= len(d.ents) {
+		if d.next == "" {
+			return nil, 0
+		}
+		if errno := d.loadNext(ctx); errno != 0 {
+			return nil, errno
+		}
 	}
 	de := d.ents[d.i]
 	d.i++
@@ -238,7 +249,7 @@ func (d *dirHandle) load(ctx context.Context) syscall.Errno {
 	if d.parent != nil && d.parent.k != nil {
 		gen = d.parent.k.epoch()
 		if ents, ok := d.parent.k.dir(d.ino); ok {
-			d.store(gen, ents)
+			d.store(gen, ents, "")
 			d.prefetch(ctx, ents)
 			d.prefetchDirs(ctx, ents)
 			return 0
@@ -248,14 +259,31 @@ func (d *dirHandle) load(ctx context.Context) syscall.Errno {
 	if err != nil {
 		return toErrno(err)
 	}
-	d.store(gen, res.Entries)
-	d.prefetch(ctx, res.Entries)
-	d.prefetchDirs(ctx, res.Entries)
+	d.store(gen, res.Entries, res.Next)
+	if res.Next == "" {
+		d.prefetch(ctx, res.Entries)
+		d.prefetchDirs(ctx, res.Entries)
+	}
 	return 0
 }
 
-func (d *dirHandle) store(gen uint64, entries []wire.Dirent) {
+func (d *dirHandle) loadNext(ctx context.Context) syscall.Errno {
+	res, err := d.c.Call(ctx, wire.Readdir, wire.Params{Inode: d.ino, Cursor: d.next})
+	if err != nil {
+		d.err = toErrno(err)
+		return d.err
+	}
+	d.store(d.gen, res.Entries, res.Next)
+	return 0
+}
+
+func (d *dirHandle) store(gen uint64, entries []wire.Dirent, next string) {
 	d.gen = gen
+	d.i = 0
+	d.next = next
+	if next != "" {
+		d.paged = true
+	}
 	d.ents = make([]fuse.DirEntry, len(entries))
 	d.attrs = make(map[string]wire.Attr, len(entries))
 	for i, e := range entries {
@@ -283,17 +311,31 @@ func (d *dirHandle) Lookup(ctx context.Context, name string, out *fuse.EntryOut)
 	return ino, 0
 }
 
-func (d *dirHandle) Seekdir(_ context.Context, off uint64) syscall.Errno {
+func (d *dirHandle) Seekdir(ctx context.Context, off uint64) syscall.Errno {
 	if off != 0 {
 		return syscall.ENOTSUP
+	}
+	d.err = 0
+	if d.paged {
+		d.closeCursor(ctx)
+		d.loaded = false
+		d.paged = false
 	}
 	d.i = 0
 	return 0
 }
 
-func (d *dirHandle) Releasedir(context.Context, uint32) {
-	// The listing is memory only; there is no server handle to release.
-	return
+func (d *dirHandle) Releasedir(ctx context.Context, _ uint32) {
+	d.closeCursor(ctx)
+}
+
+func (d *dirHandle) closeCursor(ctx context.Context) {
+	if d.next == "" {
+		return
+	}
+	cur := d.next
+	d.next = ""
+	_, _ = d.c.Call(ctx, wire.Releasedir, wire.Params{Inode: d.ino, Cursor: cur})
 }
 
 // addOwner remembers a kernel owner that locked through this handle. A

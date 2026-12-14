@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"fs-relay/internal/wire"
 
@@ -28,6 +29,17 @@ type Tree struct {
 	files    map[uint64]*openFile
 	nextFH   uint64
 	lockFile *os.File
+
+	cmu        sync.Mutex
+	cursors    map[string]*dirCursor
+	cursorCap  int
+	cursorTTL  time.Duration
+	pageMax    int
+	pageBytes  int
+	now        func() time.Time
+	reapStop   chan struct{}
+	reapWG     sync.WaitGroup
+	reapClosed bool
 }
 
 type entry struct {
@@ -166,7 +178,7 @@ func (t *Tree) Close() error {
 	if lf != nil {
 		err = errors.Join(err, lf.Close())
 	}
-	return err
+	return errors.Join(err, t.closeCursors())
 }
 
 // Call runs one method. Filesystem failures are syscall.Errno, possibly wrapped.

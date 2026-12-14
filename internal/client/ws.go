@@ -30,7 +30,7 @@ type Socket struct {
 	wmu      sync.Mutex
 	next     uint64
 	waiters  map[uint64]chan wire.Reply
-	evicts   chan wire.Change
+	evicts   *evictQueue
 	rel      chan struct{}
 	dead     chan struct{}
 	stopped  chan struct{}
@@ -63,7 +63,7 @@ func Dial(ctx context.Context, baseURL, ns, token string) (*Socket, error) {
 		ns:       ns,
 		token:    token,
 		waiters:  map[uint64]chan wire.Reply{},
-		evicts:   make(chan wire.Change, 32),
+		evicts:   newEvictQueue(maxPendingEvicts),
 		dead:     make(chan struct{}),
 		stopped:  make(chan struct{}),
 		joined:   make(chan struct{}),
@@ -138,7 +138,7 @@ func (s *Socket) notifyRelease() {
 }
 
 func (s *Socket) Events() <-chan wire.Change {
-	return s.evicts
+	return s.evicts.out
 }
 
 // Close closes the socket and waits for the reader to finish.
@@ -295,6 +295,8 @@ func finish(rp wire.Reply) (wire.Result, error, bool) {
 
 func (s *Socket) serve() {
 	defer close(s.stopped)
+	s.evicts.start(context.Background())
+	defer s.evicts.close()
 	drops := 0
 	again := false
 	for !s.closed.Load() {
@@ -397,9 +399,7 @@ func (s *Socket) handle(rp wire.Reply, named, again bool) (bool, error) {
 	case rp.Release != "":
 		s.notifyRelease()
 	case rp.Evict != nil:
-		if !send(s.evicts, s.dead, *rp.Evict) {
-			return named, errors.New("connection lost")
-		}
+		s.evicts.push(*rp.Evict)
 	default:
 		s.deliver(rp)
 	}
@@ -416,8 +416,8 @@ func (s *Socket) named(id string, already, again bool) error {
 	}
 	s.markJoined()
 	noteSession(s.url, id, again)
-	if again && !send(s.evicts, s.dead, wire.Change{}) {
-		return errors.New("connection lost")
+	if again {
+		s.evicts.push(wire.Change{})
 	}
 	return nil
 }

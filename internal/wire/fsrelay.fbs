@@ -74,6 +74,7 @@ table FbParams {
   lock:uint;
   paths:[string];
   with_parents:bool;
+  cursor:string;
 }
 
 table FbLock {
@@ -97,6 +98,7 @@ table FbResult {
   paths:[string];
   inodes:[ulong];
   not_found:[string];
+  next:string;
 }
 
 table FbFailure {

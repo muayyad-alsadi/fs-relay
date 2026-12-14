@@ -17,7 +17,7 @@ func (d *dirHandle) prefetch(ctx context.Context, entries []wire.Dirent) {
 		if !smallFile(e) {
 			continue
 		}
-		if len(batch) == wire.MaxReads || total+int(e.Size) > wire.MaxWrite {
+		if len(batch) == wire.MaxReadBatch || total+int(e.Size) > wire.MaxWrite {
 			d.fetch(ctx, batch)
 			batch = nil
 			total = 0

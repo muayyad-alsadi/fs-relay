@@ -46,22 +46,58 @@ func TestListingLargerThanMaxBody(t *testing.T) {
 	}
 	for _, tc := range callers {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := context.Background()
-			look, err := tc.c.Call(ctx, wire.Lookup, wire.Params{Inode: 1, Name: "big"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			res, err := tc.c.Call(ctx, wire.Readdir, wire.Params{Inode: look.Attr.Ino})
-			if err != nil {
-				t.Fatalf("readdir: %v", err)
-			}
-			if len(res.Entries) < n {
-				t.Fatalf("got %d entries, want at least %d", len(res.Entries), n)
-			}
-			// The session must still work after the large reply.
-			if _, err := tc.c.Call(ctx, wire.Lookup, wire.Params{Inode: 1, Name: "big"}); err != nil {
-				t.Fatalf("call after the listing: %v", err)
-			}
+			verifyLargeListing(t, tc.c, n)
 		})
+	}
+}
+
+type listingCaller interface {
+	Call(context.Context, string, wire.Params) (wire.Result, error)
+}
+
+func verifyLargeListing(t *testing.T, c listingCaller, want int) {
+	t.Helper()
+	ctx := context.Background()
+	look, err := c.Call(ctx, wire.Lookup, wire.Params{Inode: 1, Name: "big"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen, pages := fetchAllPages(t, c, look.Attr.Ino)
+	if pages < 2 || len(seen) != want {
+		t.Fatalf("pages=%d entries=%d, want >=2 pages and %d entries", pages, len(seen), want)
+	}
+	first, err := c.Call(ctx, wire.Readdir, wire.Params{Inode: look.Attr.Ino})
+	if err != nil || first.Next == "" {
+		t.Fatalf("first page: next=%q err=%v", first.Next, err)
+	}
+	if _, err := c.Call(ctx, wire.Releasedir, wire.Params{Inode: look.Attr.Ino, Cursor: first.Next}); err != nil {
+		t.Fatalf("releasedir cursor: %v", err)
+	}
+	if _, err := c.Call(ctx, wire.Lookup, wire.Params{Inode: 1, Name: "big"}); err != nil {
+		t.Fatalf("call after the listing: %v", err)
+	}
+}
+
+func fetchAllPages(t *testing.T, c listingCaller, ino uint64) (map[string]struct{}, int) {
+	t.Helper()
+	seen := map[string]struct{}{}
+	cursor := ""
+	pages := 0
+	for {
+		res, err := c.Call(context.Background(), wire.Readdir, wire.Params{Inode: ino, Cursor: cursor})
+		if err != nil {
+			t.Fatalf("readdir page %d: %v", pages+1, err)
+		}
+		pages++
+		if len(res.Entries) > wire.MaxDirPage {
+			t.Fatalf("page %d has %d entries, want <= %d", pages, len(res.Entries), wire.MaxDirPage)
+		}
+		for _, e := range res.Entries {
+			seen[e.Name] = struct{}{}
+		}
+		if res.Next == "" {
+			return seen, pages
+		}
+		cursor = res.Next
 	}
 }

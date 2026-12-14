@@ -15,7 +15,7 @@ Two processes:
 
 A third connection, described under Large transfers, carries only large reads and writes. Metadata stays on the websocket or on POST.
 
-The path segment after `/fs/` is the namespace: `[A-Za-z0-9_-]+`, non-empty, at most 64 bytes. It selects the directory under `data/` and nothing else. There is no shard level, because there is one directory tree. Anything outside the grammar is refused before any file is touched.
+The path segment after `/fs/` is the namespace: `[A-Za-z0-9_-]+`, non-empty, at most 255 bytes (matching POSIX and APFS `NAME_MAX`). It selects the directory under `data/` and nothing else. There is no shard level, because there is one directory tree. Anything outside the grammar is refused before any file is touched.
 
 ## Command line
 
@@ -206,7 +206,7 @@ Under `FSR1`, field identity is declaration order. A table only grows by a field
 
 Names are the go-fuse methods, lowercased. Arguments are the kernel's, plus `namespace` and, where a call is about a name, the parent `inode`. The signatures mirror FUSE so that a relay is a thin translation.
 
-M1 surface, which is also what `tar` needs: `lookup`, `getattr`, `setattr`, `access`, `statfs`, `mkdir`, `create`, `open`, `read`, `reads`, `readdirs`, `write`, `flush`, `fsync`, `release`, `opendir`, `readdir`, `releasedir`, `unlink`, `rmdir`, `rename`, `symlink`, `readlink`. `reads` returns the whole body of each named inode that is a regular file of at most 64 KiB, at most 32 inodes and 1 MiB of bytes. A larger file, an empty file, or a missing inode is omitted from that result. `readdirs` lists up to 32 directories in one call. A missing inode or a name that is not a directory is omitted. `readdir` stats each child once.
+M1 surface, which is also what `tar` needs: `lookup`, `getattr`, `setattr`, `access`, `statfs`, `mkdir`, `create`, `open`, `read`, `reads`, `readdirs`, `write`, `flush`, `fsync`, `release`, `opendir`, `readdir`, `releasedir`, `unlink`, `rmdir`, `rename`, `symlink`, `readlink`. `reads` returns the whole body of each named inode that is a regular file of at most 64 KiB, at most 256 inodes and 1 MiB of bytes. A larger file, an empty file, or a missing inode is omitted from that result. `readdirs` lists up to 32 child directories within one batch budget (2,048 entries and 512 KiB). A missing inode, a non-directory, or a directory that exceeds the remaining budget is omitted cleanly so no partial listing is returned. `readdir` stats each child once and paginates large directories with opaque `cursor` and `next` fields (at most 2,048 entries or 512 KiB per page). A directory that fits in one page returns an empty `next` and holds no server cursor. Multi-page cursors are bound to `(namespace, inode, client)`, capped per server with an idle TTL (30 s), and closed on the final page, on `releasedir` with `cursor`, or on client disconnect; an expired cursor returns `ESTALE` and a malformed or mismatched cursor returns `EINVAL`.
 
 `copyfilerange` copies up to `size` bytes from `fh` or, when `fh` is absent, from `inode`, at `offset`, into `fh_out` at `offset_out`. `fh_out` and `offset_out` are appended fields of `params`. A `flags` value other than zero is `EINVAL`. The server calls `copy_file_range(2)` and returns a short count as success. The destination name is evicted. Overlapping ranges of one file are `EINVAL`, as `copy_file_range(2)` gives on Linux.
 
@@ -228,7 +228,7 @@ A write is acknowledged by the mount and sent when contiguous bytes reach 1 MiB,
 
 A read-only open does not take a server file handle. `read` names the inode, and that open's `flush` and `release` stay on the mount. `fsync` sends bytes the mount is holding and then syncs. `readdir` carries each name's attributes. The mount answers the lookup and getattr that follow from those, until an eviction drops them. Opening a directory does not take a server handle either.
 
-After that listing, the mount calls `reads` for the regular files in it that are at most 64 KiB. One call carries at most 32 names and 1 MiB of bytes. A larger file stays a normal `read`. The mount keeps those bodies until an eviction for that name or a resync, and stops storing them once 64 MiB is held. A read the cache cannot answer uses `read`. The same listing's child directories are fetched with `readdirs`, at most 32 per call, and a later `readdir` of one of those directories is answered from that until an eviction or a resync drops it. The mount keeps at most 8192 of those listings.
+After a single-page listing, the mount calls `reads` for the regular files in it that are at most 64 KiB. One call carries at most 256 names and 1 MiB of bytes. A larger file stays a normal `read`. The mount keeps those bodies until an eviction for that name or a resync, evicting least-recently-used entries once 64 MiB is held. A read the cache cannot answer uses `read`. The same listing's child directories are fetched with `readdirs`, at most 32 per call within the server batch budget, and a later `readdir` of one of those directories is answered from that until an eviction or a resync drops it. The mount keeps at most 8,192 listings and 100,000 total entries, evicting least-recently-used listings when full. Multi-page directories skip speculative prefetch and keep only the current page in memory on the mount.
 
 A mount is one subscriber for its namespace. There is no per-file socket and no per-lock socket. On `SIGINT` or `SIGTERM`, `fs-relay-bind` unmounts cleanly within 2s, or detaches lazily (`fusermount3 -uz` / `MNT_DETACH`) and exits non-zero when open files or a stalled flush keep the mount busy.
 
@@ -293,7 +293,7 @@ This is what SQLite's rollback journal needs (SHARED, RESERVED and EXCLUSIVE byt
 - `internal/wire`: a round trip of one request and both response shapes. The buffer carries the `FSR1` file identifier.
 - Lock grant, conflict, partial unlock, release fan-out and rejoin are tested with the lock table.
 - A real mount is not a unit test. It belongs in the README smoke checklist.
-- Cost: one POST per FUSE call, or one websocket frame per FUSE call on a shared socket, except `reads`, which carries up to 32 small files from one listing, except `readdirs`, which carries up to 32 child directories from one listing, and except a write, which is one call per contiguous 1 MiB or per `release`. A read or write inside the raw window is one frame on a raw connection instead. Each POST mount also holds one `join` stream. `setlkw` does not hold a stream of its own.
+- Cost: one POST per FUSE call, or one websocket frame per FUSE call on a shared socket, except `reads`, which carries up to 256 small files (up to 1 MiB) from one listing, except `readdirs`, which carries up to 32 child directories (within the batch budget) from one listing, and except a write, which is one call per contiguous 1 MiB or per `release`. A read or write inside the raw window is one frame on a raw connection instead. Each POST mount also holds one `join` stream. `setlkw` does not hold a stream of its own.
 
 ## Benchmarks
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"container/list"
 	"context"
 	"sync"
 	"sync/atomic"
@@ -12,27 +13,47 @@ import (
 
 const maxHeld = 64 << 20
 
-// maxDirs caps directory listings kept from readdirs.
-const maxDirs = 8192
+// maxDirs and maxDirEntries cap directory listings kept from readdirs.
+const (
+	maxDirs       = 8192
+	maxDirEntries = 100000
+)
 
 type ownKey struct {
 	parent uint64
 	name   string
 }
 
+type blobEntry struct {
+	ino   uint64
+	names []ownKey
+	data  []byte
+}
+
+type dirCacheEntry struct {
+	ino     uint64
+	entries []wire.Dirent
+}
+
 // kernel remembers protocol inodes so an eviction can drop the kernel cache.
 // The loop is the only caller of NotifyEntry and NotifyContent.
-// body holds small files prefetched from a listing, dropped with the name.
-// dirs holds child directory listings. ownN counts names this mount just
-// changed, so the matching eviction does not drop that name here.
+// body holds small files prefetched from a listing, evicted in LRU order.
+// dirs holds child directory listings, evicted in LRU order. ownN counts
+// names this mount just changed, so the matching eviction does not drop it.
 type kernel struct {
-	mu   sync.Mutex
-	byID map[uint64]*fs.Inode
-	body map[uint64][]byte
-	who  map[uint64]map[string]uint64
-	dirs map[uint64][]wire.Dirent
-	ownN map[ownKey]int
-	held int
+	mu          sync.Mutex
+	byID        map[uint64]*fs.Inode
+	body        map[uint64]*list.Element
+	bodyLRU     *list.List
+	who         map[uint64]map[string]uint64
+	dirs        map[uint64]*list.Element
+	dirLRU      *list.List
+	ownN        map[ownKey]int
+	held        int
+	dirEntries  int
+	bodyCap     int
+	dirCap      int
+	dirEntryCap int
 	// gen counts resyncs. A fetch or an attribute from before a resync
 	// carries an older gen, and the cache refuses it.
 	gen atomic.Uint64
@@ -77,8 +98,26 @@ func (k *kernel) loop(ctx context.Context, events <-chan wire.Change) {
 	}
 }
 
-// rememberBlob keeps a prefetched body. gen is k.epoch() from before the
-// fetch: a body fetched before a resync is refused.
+func (k *kernel) bodyLimit() int {
+	if k.bodyCap > 0 {
+		return k.bodyCap
+	}
+	return maxHeld
+}
+
+func (k *kernel) dirLimits() (int, int) {
+	dc, ec := k.dirCap, k.dirEntryCap
+	if dc <= 0 {
+		dc = maxDirs
+	}
+	if ec <= 0 {
+		ec = maxDirEntries
+	}
+	return dc, ec
+}
+
+// rememberBlob keeps a prefetched body, evicting LRU blobs when full.
+// gen is k.epoch() from before the fetch: a body fetched before a resync is refused.
 func (k *kernel) rememberBlob(gen, parent uint64, name string, ino uint64, data []byte) {
 	if ino == 0 || len(data) == 0 {
 		return
@@ -88,13 +127,38 @@ func (k *kernel) rememberBlob(gen, parent uint64, name string, ino uint64, data 
 	if gen != k.gen.Load() {
 		return
 	}
-	k.ensure()
-	old := len(k.body[ino])
-	if k.held-old+len(data) > maxHeld {
+	limit := k.bodyLimit()
+	if len(data) > limit {
 		return
 	}
-	k.held = k.held - old + len(data)
-	k.body[ino] = append([]byte(nil), data...)
+	k.ensure()
+	var prevNames []ownKey
+	if elem, ok := k.body[ino]; ok {
+		ent := elem.Value.(*blobEntry)
+		prevNames = ent.names
+		k.held -= len(ent.data)
+		k.bodyLRU.Remove(elem)
+		delete(k.body, ino)
+	}
+	for k.held+len(data) > limit && k.bodyLRU.Len() > 0 {
+		oldest := k.bodyLRU.Back().Value.(*blobEntry)
+		k.dropBody(oldest.ino)
+	}
+	if k.held+len(data) > limit {
+		for _, nk := range prevNames {
+			if names := k.who[nk.parent]; names != nil && names[nk.name] == ino {
+				delete(names, nk.name)
+			}
+		}
+		return
+	}
+	ent := &blobEntry{
+		ino:   ino,
+		names: appendOwnKey(prevNames, ownKey{parent, name}),
+		data:  append([]byte(nil), data...),
+	}
+	k.body[ino] = k.bodyLRU.PushFront(ent)
+	k.held += len(ent.data)
 	if k.who[parent] == nil {
 		k.who[parent] = map[string]uint64{}
 	}
@@ -104,10 +168,15 @@ func (k *kernel) rememberBlob(gen, parent uint64, name string, ino uint64, data 
 func (k *kernel) blob(ino uint64, off int64, n int) ([]byte, bool) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	src, ok := k.body[ino]
-	if !ok || off < 0 || off > int64(len(src)) {
+	elem, ok := k.body[ino]
+	if !ok {
 		return nil, false
 	}
+	src := elem.Value.(*blobEntry).data
+	if off < 0 || off > int64(len(src)) {
+		return nil, false
+	}
+	k.bodyLRU.MoveToFront(elem)
 	end := off + int64(n)
 	if end > int64(len(src)) {
 		end = int64(len(src))
@@ -124,7 +193,6 @@ func (k *kernel) forgetName(parent uint64, name string) {
 	if ino == 0 {
 		return
 	}
-	delete(k.who[parent], name)
 	k.dropBody(ino)
 }
 
@@ -140,14 +208,38 @@ func (k *kernel) forgetIno(ino uint64) {
 
 func (k *kernel) ensure() {
 	if k.body == nil {
-		k.body = map[uint64][]byte{}
+		k.body = map[uint64]*list.Element{}
+		k.bodyLRU = list.New()
 		k.who = map[uint64]map[string]uint64{}
 	}
 }
 
+func appendOwnKey(keys []ownKey, key ownKey) []ownKey {
+	for _, existing := range keys {
+		if existing == key {
+			return keys
+		}
+	}
+	return append(keys, key)
+}
+
 func (k *kernel) dropBody(ino uint64) {
-	k.held -= len(k.body[ino])
+	elem, ok := k.body[ino]
+	if !ok {
+		return
+	}
+	ent := elem.Value.(*blobEntry)
+	k.held -= len(ent.data)
+	k.bodyLRU.Remove(elem)
 	delete(k.body, ino)
+	for _, nk := range ent.names {
+		if names := k.who[nk.parent]; names != nil && names[nk.name] == ino {
+			delete(names, nk.name)
+			if len(names) == 0 {
+				delete(k.who, nk.parent)
+			}
+		}
+	}
 }
 
 func (k *kernel) own(parent uint64, name string) {
@@ -191,7 +283,8 @@ func (k *kernel) dropOwn(key ownKey) {
 	k.ownN[key] = n - 1
 }
 
-// rememberDir keeps a prefetched listing. gen is as for rememberBlob.
+// rememberDir keeps a prefetched listing, evicting LRU dirs when full.
+// gen is as for rememberBlob.
 func (k *kernel) rememberDir(gen, ino uint64, entries []wire.Dirent) {
 	if k == nil || ino == 0 {
 		return
@@ -201,16 +294,36 @@ func (k *kernel) rememberDir(gen, ino uint64, entries []wire.Dirent) {
 	if gen != k.gen.Load() {
 		return
 	}
-	if k.dirs == nil {
-		k.dirs = map[uint64][]wire.Dirent{}
-	}
-	if _, ok := k.dirs[ino]; !ok && len(k.dirs) >= maxDirs {
+	dirCap, entryCap := k.dirLimits()
+	if len(entries) > entryCap {
 		return
+	}
+	if k.dirs == nil {
+		k.dirs = map[uint64]*list.Element{}
+		k.dirLRU = list.New()
+	}
+	k.dropDir(ino)
+	for (len(k.dirs) >= dirCap || k.dirEntries+len(entries) > entryCap) && k.dirLRU.Len() > 0 {
+		oldest := k.dirLRU.Back().Value.(*dirCacheEntry)
+		k.dropDir(oldest.ino)
 	}
 	if entries == nil {
 		entries = []wire.Dirent{}
 	}
-	k.dirs[ino] = entries
+	ent := &dirCacheEntry{ino: ino, entries: entries}
+	k.dirs[ino] = k.dirLRU.PushFront(ent)
+	k.dirEntries += len(entries)
+}
+
+func (k *kernel) dropDir(ino uint64) {
+	elem, ok := k.dirs[ino]
+	if !ok {
+		return
+	}
+	ent := elem.Value.(*dirCacheEntry)
+	k.dirEntries -= len(ent.entries)
+	k.dirLRU.Remove(elem)
+	delete(k.dirs, ino)
 }
 
 func (k *kernel) dir(ino uint64) ([]wire.Dirent, bool) {
@@ -219,8 +332,12 @@ func (k *kernel) dir(ino uint64) ([]wire.Dirent, bool) {
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	e, ok := k.dirs[ino]
-	return e, ok
+	elem, ok := k.dirs[ino]
+	if !ok {
+		return nil, false
+	}
+	k.dirLRU.MoveToFront(elem)
+	return elem.Value.(*dirCacheEntry).entries, true
 }
 
 // resync drops the prefetched bodies and listings, and the attributes the
@@ -231,10 +348,19 @@ func (k *kernel) dir(ino uint64) ([]wire.Dirent, bool) {
 // own timeouts.
 func (k *kernel) resync() {
 	k.mu.Lock()
-	defer k.mu.Unlock()
+	inodes := make([]*fs.Inode, 0, len(k.byID))
+	for _, in := range k.byID {
+		inodes = append(inodes, in)
+	}
 	k.gen.Add(1)
-	k.body, k.who, k.dirs = nil, nil, nil
-	k.held = 0
+	k.body, k.bodyLRU, k.who = nil, nil, nil
+	k.dirs, k.dirLRU = nil, nil
+	k.ownN = nil
+	k.held, k.dirEntries = 0, 0
+	k.mu.Unlock()
+	for _, in := range inodes {
+		in.NotifyContent(0, 0)
+	}
 }
 
 func (k *kernel) drop(ch wire.Change) {
@@ -243,9 +369,15 @@ func (k *kernel) drop(ch wire.Change) {
 		return
 	}
 	k.forgetName(ch.Parent, ch.Name)
-	ours := k.take(ch.Parent, ch.Name)
+	var ours bool
+	if !ch.Coalesced {
+		ours = k.take(ch.Parent, ch.Name)
+	}
 	k.mu.Lock()
-	delete(k.dirs, ch.Parent)
+	if ch.Coalesced {
+		delete(k.ownN, ownKey{ch.Parent, ch.Name})
+	}
+	k.dropDir(ch.Parent)
 	parent := k.byID[ch.Parent]
 	k.mu.Unlock()
 	if parent == nil {
@@ -264,7 +396,7 @@ func (k *kernel) drop(ch wire.Change) {
 		return
 	}
 	k.mu.Lock()
-	delete(k.dirs, n.ino)
+	k.dropDir(n.ino)
 	k.mu.Unlock()
 	if !ours {
 		n.forgetAttr()
