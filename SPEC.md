@@ -105,9 +105,13 @@ Handshake, written by the mount on a new TCP connection:
 ```
 GET /raw/<namespace> HTTP/1.1
 Host: <host>
+Authorization: Bearer <token>
+Fsr-Client: <signed-client-id>
 Connection: Upgrade
 Upgrade: fs-relay-raw/1
 ```
+
+`Fsr-Client` is optional against a single server and required against a multi-backend `fs-relay router` so the router pairs the raw socket with the backend that owns the mount's handles.
 
 The server checks the namespace, hijacks, and refuses the connection if any body bytes were already buffered. It answers:
 
@@ -279,9 +283,18 @@ This is what SQLite's rollback journal needs (SHARED, RESERVED and EXCLUSIVE byt
 - `setattr` on an open handle finds the path with `F_GETPATH`, since there is no `/proc`.
 - `update` installs from `fs-relay-macos-universal.zip`, and replaces `fs-relay-bind` too when it is in the same folder.
 
+## Router (phase 1)
+
+`fs-relay router` is a stateless read-only reverse proxy inside `cmd/fs-relay`. It accepts `-listen`, repeatable `-backend`, `-token`/`-token-file`, optional `-backend-token`/`-backend-token-file`, `-health-cooldown` (default `5s`), `-backend-timeout` (default `10s`), and `-half-flow-ttl` (default `5s`).
+
+- `GET /{$}` and `GET /healthz` (`200` when at least one backend is healthy, `503` when all are in cooldown) are unauthenticated. All other routes enforce `Authorization: Bearer` with the client token and rewrite upstream requests with the backend token.
+- `GET`/`HEAD /http/{ns}/{path...}` distributes per request across healthy backends and retries on transport error before headers are written. Non-GET/HEAD requests receive `405`.
+- `POST /fs/{ns}`, `GET /ws/{ns}`, and `GET /raw/{ns}` enforce a default-deny read-only allowlist. Denied calls (including write-flag `open` checked via Linux `wire.Open*` bits, `access` with `W_OK`, `fsync`, unknown methods, and raw writes) return wire `EROFS` without forwarding. Rejected raw writes drain their payload bytes so the socket stays framed.
+- Routing follows [`docs/routing-affinity.md`](docs/routing-affinity.md): no long-lived IP or session stickiness. New `/ws/{ns}` and `join` flows balance across healthy backends, open a short-window half-flow slot bounded by a fixed per-client budget (`429 Too Many Requests` when exceeded), and pair `/raw/{ns}` via the server-signed `Fsr-Client` header (`501` if omitted on multi-backend, `400` if forged, `409` if expired).
+
 ## Packages
 
-- `cmd/fs-relay`: flags, `update`/`version`/`help` subcommands and `-update`, 12-hour cached release check in the background on startup and synchronously on `version`/`-version` (development builds and `FS_RELAY_NO_UPDATE_CHECK` skip it), HTTP decode and encode, the raw connection, calls `internal/local`.
+- `cmd/fs-relay`: flags, `router`/`update`/`version`/`help` subcommands and `-update`, 12-hour cached release check in the background on startup and synchronously on `version`/`-version` (development builds and `FS_RELAY_NO_UPDATE_CHECK` skip it), HTTP decode and encode, the raw connection, calls `internal/local`.
 - `cmd/fs-relay-bind`: flags, `update`/`version`/`help` subcommands and `-update` (`version` prints its build; `update` delegates to a co-located `fs-relay` or updates `fs-relay-bind` directly), FUSE nodes, calls `internal/client`.
 - `internal/wire`: FlatBuffers types, the schema, the generated file, the raw header codec, and the conversion of errno, open flags, and rename flags between the host and the wire (the identity on Linux). No HTTP, no FUSE, no `os`.
 - `internal/local`: the directory, the inode map, handles, locks, and the pipe used by splice. Owns every `os` call and the error sentinels.

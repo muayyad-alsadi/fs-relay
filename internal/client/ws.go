@@ -200,6 +200,11 @@ func (s *Socket) setSession(id string) {
 	s.mu.Unlock()
 }
 
+// ID returns the server-signed client ID assigned on hello.
+func (s *Socket) ID() string {
+	return s.session()
+}
+
 func (s *Socket) session() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()

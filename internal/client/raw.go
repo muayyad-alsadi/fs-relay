@@ -22,19 +22,25 @@ const rawConns = 8
 
 // Raw carries large reads and writes on upgraded connections, one transfer per connection at a time.
 type Raw struct {
-	host  string
-	path  string
-	token string
-	min   int
-	max   int
-	idle  chan *net.TCPConn
-	slots chan struct{}
-	done  chan struct{}
-	once  sync.Once
+	host     string
+	path     string
+	token    string
+	clientID string
+	min      int
+	max      int
+	idle     chan *net.TCPConn
+	slots    chan struct{}
+	done     chan struct{}
+	once     sync.Once
 }
 
 // DialRaw opens one raw connection and learns the server's size window.
 func DialRaw(ctx context.Context, baseURL, ns, token string) (*Raw, error) {
+	return DialRawWithClient(ctx, baseURL, ns, token, "")
+}
+
+// DialRawWithClient opens one raw connection carrying a server-signed client ID.
+func DialRawWithClient(ctx context.Context, baseURL, ns, token, clientID string) (*Raw, error) {
 	if err := wire.CheckNS(ns); err != nil {
 		return nil, err
 	}
@@ -46,12 +52,13 @@ func DialRaw(ctx context.Context, baseURL, ns, token string) (*Raw, error) {
 		return nil, err
 	}
 	r := &Raw{
-		host:  host,
-		path:  path,
-		token: token,
-		idle:  make(chan *net.TCPConn, rawConns),
-		slots: make(chan struct{}, rawConns),
-		done:  make(chan struct{}),
+		host:     host,
+		path:     path,
+		token:    token,
+		clientID: clientID,
+		idle:     make(chan *net.TCPConn, rawConns),
+		slots:    make(chan struct{}, rawConns),
+		done:     make(chan struct{}),
 	}
 	c, min, max, err := r.handshake(ctx)
 	if err != nil {
@@ -248,7 +255,7 @@ func (r *Raw) handshake(ctx context.Context) (*net.TCPConn, int, int, error) {
 		return nil, 0, 0, fmt.Errorf("raw dial: %w", err)
 	}
 	tcp := c.(*net.TCPConn)
-	if err := writeUpgrade(tcp, r.host, r.path, r.token); err != nil {
+	if err := writeUpgrade(tcp, r.host, r.path, r.token, r.clientID); err != nil {
 		tcp.Close()
 		return nil, 0, 0, err
 	}
@@ -260,8 +267,12 @@ func (r *Raw) handshake(ctx context.Context) (*net.TCPConn, int, int, error) {
 	return tcp, min, max, nil
 }
 
-func writeUpgrade(c net.Conn, host, path, token string) error {
-	_, err := fmt.Fprintf(c, "GET %s HTTP/1.1\r\nHost: %s\r\n%s: %s %s\r\nConnection: Upgrade\r\nUpgrade: %s\r\n\r\n", path, host, wire.TokenHeader, wire.TokenScheme, token, wire.RawProtocol)
+func writeUpgrade(c net.Conn, host, path, token, clientID string) error {
+	clientLine := ""
+	if clientID != "" {
+		clientLine = "Fsr-Client: " + clientID + "\r\n"
+	}
+	_, err := fmt.Fprintf(c, "GET %s HTTP/1.1\r\nHost: %s\r\n%s: %s %s\r\n%sConnection: Upgrade\r\nUpgrade: %s\r\n\r\n", path, host, wire.TokenHeader, wire.TokenScheme, token, clientLine, wire.RawProtocol)
 	return err
 }
 

@@ -39,6 +39,11 @@ func (c *Client) setID(id string) {
 	c.mu.Unlock()
 }
 
+// ID returns the server-signed client ID learned from join.
+func (c *Client) ID() string {
+	return c.clientID()
+}
+
 func (c *Client) clientID() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()

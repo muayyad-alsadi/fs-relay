@@ -1,0 +1,24 @@
+{
+  "goal_slug": "fs-relay-router",
+  "certified_at": "2026-12-14T14:45:53.588988824Z",
+  "certified_by": "agent",
+  "evidence_file": "goals/fs-relay-router/evidence.md",
+  "note": "certified from review document: evidence.md",
+  "verified": true,
+  "facts_passed": 1,
+  "facts_total": 1,
+  "evidence_kind": "review_document",
+  "commit_sha": "0751175c0c9214892d62b8c9d2146000fe204b3e",
+  "memory_required": true,
+  "memory_verified": true,
+  "memory": {
+    "required": true,
+    "status": "verified",
+    "prime": true,
+    "recall": true,
+    "writes": true,
+    "facts": true,
+    "handoff": true,
+    "verified": true
+  }
+}

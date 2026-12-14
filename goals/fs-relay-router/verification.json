@@ -1,0 +1,117 @@
+{
+  "version": "sila/verification/v2",
+  "goal_slug": "fs-relay-router",
+  "level": "L1",
+  "outcome": "passed",
+  "method": "evidence",
+  "spec_hash": "dc4801434cca688c1135bf7bc615eb5ae17c81f4f4d00ba70edd951324688b58",
+  "subject": {
+    "algorithm": "sha256",
+    "hash": "8e9e5d163998049463c209516050781699dd6f7206a513c18dd4b385aa91f062",
+    "paths": [
+      {
+        "path": "ROADMAP.md",
+        "kind": "file",
+        "hash": "1eb8ada612518535cd178c11c008f28bb6ba5e52d9e191f9c9bdd8ed0685c6e0"
+      },
+      {
+        "path": "SPEC.md",
+        "kind": "file",
+        "hash": "8039d299e36fa15d190216abcf8ad03fd8ef4bc1b2169c6ef23a95f3952b78bc"
+      },
+      {
+        "path": "cmd/fs-relay-bind/main.go",
+        "kind": "file",
+        "hash": "eaf4825423ad4f213fb6ee7007221bf7756d9c19c4044d82bf5ad5c6e9670a74"
+      },
+      {
+        "path": "cmd/fs-relay/cli.go",
+        "kind": "file",
+        "hash": "65890e9e3ffdb33082e8b012a489796e2d7465d6003697feeb0ecfd0927cf8ed"
+      },
+      {
+        "path": "cmd/fs-relay/main.go",
+        "kind": "file",
+        "hash": "ed79efa964d19ef8539c940dc0e78f6ea3cf191b68d20ecd694d70240e66663e"
+      },
+      {
+        "path": "cmd/fs-relay/router.go",
+        "kind": "file",
+        "hash": "8752159fe70b37fb149404d34059457cecc8b2427ebffce918b41841dbdc12ab"
+      },
+      {
+        "path": "cmd/fs-relay/router_pool.go",
+        "kind": "file",
+        "hash": "af62983107535edff8a47354f052088663786f11f07d7685d729a72f50683c2a"
+      },
+      {
+        "path": "cmd/fs-relay/router_stream.go",
+        "kind": "file",
+        "hash": "4caa7c7416b1350bf113470a8e5f9d128ff1503ccb153723ff43ac6a50551edb"
+      },
+      {
+        "path": "cmd/fs-relay/router_test.go",
+        "kind": "file",
+        "hash": "9ca0837f4ac79ad0a2ab26c2e399823f85a40f812751c789899097d48b282b05"
+      },
+      {
+        "path": "cmd/fs-relay/update.go",
+        "kind": "file",
+        "hash": "e6cd02f9d9926689b050b25de3172b865943d666af842629b0d33765ff76cc1d"
+      },
+      {
+        "path": "docs/changelog.d/fs-relay-router.md",
+        "kind": "file",
+        "hash": "cf83249d29c9d40fede6d7c539a00019e925bd512d49460a75d6afbbfdd5233e"
+      },
+      {
+        "path": "docs/routing-affinity.md",
+        "kind": "file",
+        "hash": "8e3b934857b3bf5daba4f0e0a5ce0e6136217529d77423c57bacebfcd51a1b78"
+      },
+      {
+        "path": "go.mod",
+        "kind": "file",
+        "hash": "ec75fb5a26908b423a649d514ea7674daa4e6e6ab1d92d51b27d2a145f2d3d47"
+      },
+      {
+        "path": "go.sum",
+        "kind": "file",
+        "hash": "22f46fc43dfdf65a599cc8bb6e67c2ff8553eba4a7aa31f1b73725f5ef12df21"
+      },
+      {
+        "path": "go.work",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "go.work.sum",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "internal/client/client.go",
+        "kind": "file",
+        "hash": "663f9aadb15c240a486a95b6233777c0619cf63bc873bb60b03bba88efc7941c"
+      },
+      {
+        "path": "internal/client/raw.go",
+        "kind": "file",
+        "hash": "fa6e0a20c89754913eab3e2d8819360321e61e2d45f43db42275333082b2a50f"
+      },
+      {
+        "path": "internal/client/ws.go",
+        "kind": "file",
+        "hash": "52b06b88a20e2c36daf189a4d4aadf5d375a55b4b615ad3b2ea22284bf0e64a4"
+      }
+    ]
+  },
+  "environment": {
+    "go_version": "go1.27.4",
+    "os": "linux",
+    "arch": "amd64",
+    "sila_version": "v1.2.2",
+    "bwrap": "bubblewrap 0.13.1"
+  },
+  "verified_at": "2026-12-14T14:45:53Z"
+}

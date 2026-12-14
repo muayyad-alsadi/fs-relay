@@ -34,6 +34,8 @@ func subcommand(args []string) (string, error) {
 		return "", nil
 	}
 	switch args[0] {
+	case "router":
+		return "router", nil
 	case "update", "version", "help":
 		if len(args) > 1 {
 			return "", fmt.Errorf("unknown argument %q", args[1])
@@ -65,6 +67,9 @@ func dispatchCLI(args []string) (bool, error) {
 	if sub == "help" {
 		os.Args = []string{os.Args[0], "-h"}
 		return false, nil
+	}
+	if sub == "router" {
+		return true, runRouter(args[1:])
 	}
 	if sub == "version" {
 		fmt.Println(versionLine("fs-relay"))
