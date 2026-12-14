@@ -40,6 +40,7 @@ func TestEvictQueueCoalescesAndCollapses(t *testing.T) {
 // paused event consumer does not block Call replies on the websocket (L4).
 func TestWSEvictBurstDoesNotBlockReplies(t *testing.T) {
 	const burst = 100
+	stop := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, nil)
 		if err != nil {
@@ -64,9 +65,12 @@ func TestWSEvictBurstDoesNotBlockReplies(t *testing.T) {
 		}
 		rep, _ := wire.MarshalReply(req.ID, wire.Result{Written: 7})
 		_ = conn.Write(r.Context(), websocket.MessageBinary, rep)
-		<-r.Context().Done()
+		<-stop
 	}))
-	defer srv.Close()
+	defer func() {
+		close(stop)
+		srv.Close()
+	}()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -98,5 +102,11 @@ func TestEvictQueueMarksCoalescedDuplicates(t *testing.T) {
 	second, ok := q.pop()
 	if !ok || second.Name != "g" || second.Coalesced {
 		t.Fatalf("second = %+v ok=%v, want uncoalesced g", second, ok)
+	}
+	// Pushing the same name after popping a coalesced entry must deliver again.
+	q.push(wire.Change{Parent: 1, Name: "f"})
+	third, ok := q.pop()
+	if !ok || third.Name != "f" || third.Coalesced {
+		t.Fatalf("third = %+v ok=%v, want uncoalesced f", third, ok)
 	}
 }

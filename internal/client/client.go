@@ -142,10 +142,11 @@ func (q *evictQueue) pop() (wire.Change, bool) {
 	if len(q.order) == 0 {
 		q.order = nil
 	}
-	if q.counts[ch] > 1 {
+	n := q.counts[ch]
+	delete(q.counts, ch)
+	if n > 1 {
 		ch.Coalesced = true
 	}
-	delete(q.counts, ch)
 	return ch, true
 }
 
