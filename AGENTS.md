@@ -49,7 +49,8 @@ RFC 2119 and RFC 8174. When you depart from a SHOULD, say so and why in the PR.
   scripts, shell redirection, or built-in edit tools for those changes.
 - Agents MUST put every file change of the chore in one task list. A task list
   can create, edit, move, and delete files, so agents MUST NOT split the chore
-  into several batches.
+  into several batches. Follow-ups after that are left to the agent's best
+  judgment.
 - Agents MUST inspect related files with one shell command, and MUST NOT issue
   one read call per file.
 - Agents MUST NOT write text before the first tool call or between tool calls.

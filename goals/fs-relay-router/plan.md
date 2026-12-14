@@ -1,0 +1,13 @@
+# Plan: fs-relay-router phase 1: stateless read-only reverse proxy
+
+Read `facts.md` and `goal.md` first. Read `docs/agents/golang.md` before editing any `.go` file. Work on a feature branch from `main`. Use ripwire before searching code, and use `aaah` for file changes.
+
+## Execution Steps
+
+- [ ] **T1 — CLI & Router Design**: Add `router` subcommand dispatch in `cmd/fs-relay/update.go` (`dispatchCLI`) and flag parsing (`-listen`, repeatable `-backend`, `-token`, `-token-file`) with startup validation (at least one valid backend URL, no conflicting token flags). Update usage text in `cmd/fs-relay/cli.go`.
+- [ ] **T2 — Backend Pool, Read-Only Guard & HTTP/RPC Proxying**: Implement `cmd/fs-relay/router.go` with round-robin / least-inflight backend selection, health/error handling, `Authorization: Bearer` enforcement, stateless proxying for `GET /http/{ns}/{path...}`, and read-only method inspection on `POST /fs/{ns}` that returns wire `syscall.EROFS` for mutating methods without forwarding to backends.
+- [ ] **T3 — WebSocket & Raw Socket 101 Passthrough**: Support `101 Switching Protocols` upgrade passthrough for `GET /ws/{ns}` and `GET /raw/{ns}` (preserving `Fsr-Raw-Min`/`Fsr-Raw-Max` headers and enforcing read-only rejection on WS/raw write operations while pinning the connection/session to one backend).
+- [ ] **T4 — Tests**: Add table-driven tests in `cmd/fs-relay/router_test.go` using `httptest` / local TCP backends covering: (a) load distribution across two `fs-relay` backends for `lookup`, `getattr`, `readdir`, `read`, `/raw/{ns}`, and `/http/{ns}/{path...}`; (b) `EROFS` rejection for every mutating method with proof neither backend was mutated; (c) `/ws/{ns}` and `/raw/{ns}` upgrade streaming; (d) startup flag validation and backend failover.
+- [ ] **T5 — Documentation & Changelog**: Update `SPEC.md`, `ROADMAP.md`, `README.md`, and add `docs/changelog.d/fs-relay-router.md` describing `fs-relay router` for sysadmins (ASD-STE100 style, no internals in user-facing text).
+- [ ] **T6 — Verification & Evidence**: Run `just lint`, `just complexity cmd/fs-relay`, and `just verify` (including `-race` and macOS vet). Record Sila memory writes (`sila memo`/`sila case`, `sila facts verify`, `sila handoff`) and write `goals/fs-relay-router/evidence.md` with standalone `Verdict: PASS`.
+- [ ] **T7 — Attribution & Closure**: Check all tasks in `plan.md`, commit with `feat(router): ... [goal: fs-relay-router]` (or `(goals/fs-relay-router/goal.md)`), run `sila goals certify fs-relay-router --evidence=goals/fs-relay-router/evidence.md`, run `sila goals` to reconcile `goals/README.md`, and confirm `sila goals --json` reports `verified` with clean `git status`.
