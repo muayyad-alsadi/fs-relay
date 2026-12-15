@@ -23,9 +23,7 @@
   - objective service discovery for HomeLabs as simple as `http://fs-relay-lab1.local/`
   - can be achieved using `avahi-*` linux commands
 - integrate with systemd using `~/.config/systemd/user/fs-relay@.service`
-- `fs-relay-router` clustering mechanism (sharding, replication, ..etc)
-  - first iteration just distributes load on exact copies of same road-only files
-  - `fs-relay-router` operates just like a web reverse proxy
+- `fs-relay-router` clustering mechanism (later phases: sharding, write replication, conflict resolution, distributed locking)
 
 ## Limits to revisit
 
@@ -33,6 +31,7 @@
 
 ## Done
 
+- `fs-relay router` phase 1 (2026-12-14): stateless read-only reverse proxy (`fs-relay router -backend ...`) distributing `/http/{ns}/{path...}` per request with transport failover, balancing `/fs/{ns}`, `/ws/{ns}`, and `/raw/{ns}` with server-controlled short-window half-flow pairing (`Fsr-Client`, `429` budget, `docs/routing-affinity.md`), default-deny read-only `EROFS` enforcement across POST/WS/raw, separate `-backend-token`, passive health cooldown, and `GET /healthz`. Tests: `TestRouterParseFlags`, `TestRouterHTTPDistributionAndFailover`, `TestRouterSameIPDistributionAndRawPairing`, `TestRouterHalfFlowBudgetAndExpiry`, `TestRouterReadOnlyEnforcement`, `TestRouterSeparateBackendToken`.
 - L2, L3, L4, L8, L13, and L14 fixed (2026-12-13): `readdir` now paginates with opaque `Cursor`/`Next` tokens (2,048 entries / 512 KiB per page, 1 RTT with zero server state for small dirs, bounded cursor table with TTL and early `releasedir` cleanup, O(page) mount memory); `readdirs` enforces a 2,048-entry / 512 KiB batch budget and omits oversized child dirs cleanly; `internal/client` decouples WS and join readers with a non-blocking coalescing `evictQueue` that collapses to resync above 4,096 pending entries; mount caches (`body` and `dirs`) evict least-recently-used entries under byte and entry budgets; `reads` packs up to 256 small files per 1 MiB batch; and `MaxNamespace` matches the 255-byte filesystem name limit. Tests: `TestReaddirPagination`, `TestReaddirCursorLifecycle`, `TestReaddirsBudgetSkipsOversized`, `TestReadsPacksBeyondOld32Cap`, `TestListingLargerThanMaxBody`, `TestWSEvictBurstDoesNotBlockReplies`, `TestEvictQueueCoalescesAndCollapses`, `TestBlobLRUEvictionAndWhoCleanup`, `TestDirLRUEvictionAndEntryBudget`, `TestDirHandlePaginationAndEarlyRelease`.
 
 - L1 fixed (2026-12-10): the mount reads replies up to `wire.MaxReply` (1 GiB), not `MaxBody`. Confirmed first on a loopback mount with a directory of 20,000 entries: over the websocket `ls` failed with an I/O error and the session dropped; over `-post` the reply was cut and the FlatBuffers decoder panicked inside the FUSE handler. After the fix, both transports list all 20,000 entries twice. The decoders now turn a cut or corrupt message into `ErrParams` instead of a panic, on requests too. Tests: `TestListingLargerThanMaxBody` (both transports), `TestDecodeCutMessage`.

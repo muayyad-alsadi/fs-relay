@@ -28,10 +28,10 @@ This index tracks all goal packages under `goals/`, their execution mode (Indepe
 
 ## Summary
 - **Total Goals**: 12
-- 🟡 **Ready to Execute (Pending)**: 2 (1 independent ⚡, 1 unblocked 🔗)
-- 🟢 **Implemented**: 10 (0 verified 📜, 7 unbound ○, 3 stale ⚠️, 0 unverified)
+- 🟡 **Ready to Execute (Pending)**: 1 (0 independent ⚡, 1 unblocked 🔗)
+- 🟢 **Implemented**: 11 (1 verified 📜, 7 unbound ○, 3 stale ⚠️, 0 unverified)
 - 🎯 **By Tier**: 0 immediate (Tier 1), 12 roadmap (Tier 2), 0 nice-to-have (Tier 3), 0 wont-fix (Tier 4)
-- 📋 **Execution Tasks Progress**: 76/84 completed (90%)
+- 📋 **Execution Tasks Progress**: 84/85 completed (98%)
 
 ---
 
@@ -39,7 +39,6 @@ This index tracks all goal packages under `goals/`, their execution mode (Indepe
 
 | Goal Package | Tier | Mode & Sequence | Dependencies | Focus & Description | Launch Command |
 | :--- | :---: | :---: | :--- | :--- | :--- |
-| [`fs-relay-router`](fs-relay-router/goal.md) | `🗺️ Roadmap` | `🚢 SHIP ⚡ Independent (#11)` | - | fs-relay-router phase 1: stateless read-only reverse proxy — Implement the first phase of `fs-relay-router` (Issue 51, `ROADMAP.md`, and Disc... | `/goal goals/fs-relay-router/goal.md` |
 | [`macos-server`](macos-server/goal.md) | `🗺️ Roadmap` | `🚢 SHIP 🔗 Ready (#9)` | Deps met: macos-client | macOS server — Ship the server, `fs-relay`, for macOS. It goes into the same `fs-relay-macos-un... | `/goal goals/macos-server/goal.md` |
 
 ---
@@ -55,6 +54,7 @@ This index tracks all goal packages under `goals/`, their execution mode (Indepe
 | [`ci-race`](ci-race/goal.md) | `⚡ Indep` | 🚢 SHIP | stale ⚠️ | Evidence (evidence.md) | `2c99c9e` |
 | [`macos-client`](macos-client/goal.md) | `⚡ Indep` | 🚢 SHIP | stale ⚠️ | Git Commit | `d49d47b` |
 | [`protocol-limits`](protocol-limits/goal.md) | `⚡ Indep` | 🚢 SHIP | unbound ○ | Git Commit | `a9c6226` |
+| [`fs-relay-router`](fs-relay-router/goal.md) | `⚡ Indep` | 🚢 SHIP | verified 📜 | Git Commit | `0751175` |
 | [`duckdb-httpfs`](duckdb-httpfs/goal.md) | `⚡ Indep` | 🚢 SHIP | unbound ○ | Git Commit | `1c8b37e` |
 | [`sila-onboarding`](sila-onboarding/goal.md) | `⚡ Indep` | 🚢 SHIP | unbound ○ | Evidence (evidence.md) | `e991617` |
 | [`sqlite-rollback-journal`](sqlite-rollback-journal/goal.md) | `🔗 Dep` | 🚢 SHIP | unbound ○ | Evidence (evidence.md) | `eb5dd86` |

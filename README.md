@@ -114,6 +114,7 @@ SELECT max(column_a) FROM 'http://127.0.0.1:8080/http/demo/file.parquet';
 | `fs-relay` | `-token-file` | | Read shared secret from a mode-0600 file (recommended) |
 | `fs-relay` | `-token` | random on stderr | Pass secret on command line (visible in `ps aux`) |
 | `fs-relay` | `-force-multi-serve` | `false` | Serve a `-data` directory already locked by another `fs-relay` |
+| `fs-relay` | `router` | | Run a read-only reverse proxy across multiple `-backend` `fs-relay` servers |
 | `fs-relay-bind` | `-url` | `http://127.0.0.1:8080` | Server URL (the `http` scheme is added when none is given) |
 | `fs-relay-bind` | `-ns` | `default` | Namespace directory under `-data` on the server |
 | `fs-relay-bind` | `-token-file` | | Read shared secret from a mode-0600 file |
@@ -152,6 +153,26 @@ URL returns a short status. Unmount with `fusermount3 -u /mnt/fs-relay`.
 Interrupting `fs-relay-bind` unmounts cleanly. If files remain open, it
 detaches lazily with `fusermount3 -uz` and exits with an error so the terminal
 does not hang.
+
+### Distributing read-only load with `fs-relay router`
+
+When several `fs-relay` servers hold exact copies of the same read-only files,
+you can place `fs-relay router` in front of them:
+
+```bash
+fs-relay router \
+  -listen 0.0.0.0:8080 \
+  -backend http://node1:8080 \
+  -backend http://node2:8080 \
+  -token-file /etc/fs-relay/client.token \
+  -backend-token-file /etc/fs-relay/backend.token
+```
+
+Mounts and HTTP clients connect to the router URL the same way they connect to
+a single server. The router spreads traffic across healthy backends, retries
+HTTP file reads on another backend if one fails, and rejects writes as
+read-only so replicas stay identical. Probe `GET /healthz` for load-balancer
+readiness.
 
 ### Updating in place
 

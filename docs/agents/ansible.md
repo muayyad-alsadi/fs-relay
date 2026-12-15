@@ -1,7 +1,7 @@
 # `aaah` Reference (Go)
 
 `aaah` runs idempotent Ansible task lists for authoring code edits, creates,
-refactors, and deletes (`pip3 install 'aaah[golang]'`). Bundled roles and their
+refactors, and deletes (`pip3 install -U 'aaah[golang]>=0.4.8'`). Bundled roles and their
 vars are listed below; do not run `aaah --roles`.
 
 ## `aaah`-Specific Behavior
@@ -11,7 +11,7 @@ vars are listed below; do not run `aaah --roles`.
   key via `"@key": "name"`), or `- ...` YAML tasks (`aaah <<'YML'`).
   Full playbooks also work.
 - **One list per chore:** put every file change in one task list.
-- **Direct fast actions:** use `text_replace`, `copy`, `file`, `go_move`,
+- **Direct fast actions:** use `aider_edit`, `text_replace`, `copy`, `file`, `go_move`,
   `go_refactor`, and `go_restructure` directly (`include_role` also works).
   Prefer `text_replace` over `blockinfile` unless comment markers are wanted.
 - **Automatic idempotency check:** every run applies, then reruns `--check`
@@ -26,7 +26,9 @@ vars are listed below; do not run `aaah --roles`.
 
 ## Bundled Roles
 
-- `text_replace`: literal byte-for-byte edits.
+- `aider_edit`: full-line Aider `SEARCH/REPLACE` blocks (file path above each block).
+  Vars: `blocks`, `validate`?, `autofix`?, `atomic`?.
+- `text_replace`: literal substring byte-for-byte edits.
   Vars: `edits`, `validate`?, `autofix`?, `atomic`?, `replace_all`?.
 - `go_move`: move one Go function or method to another file, creating the
   destination and fixing imports. Vars: `go_src`, `go_dest`, `go_func`.

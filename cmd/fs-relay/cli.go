@@ -53,7 +53,7 @@ func checkNoArgs(args []string) error {
 func usageText(fs *flag.FlagSet) string {
 	var b strings.Builder
 	b.WriteString("fs-relay serves one directory over HTTP for remote FUSE mounts.\n\n")
-	b.WriteString("Usage:\n  fs-relay [-listen addr] [-data dir] [-token secret]\n  fs-relay update | version | help\n\n")
+	b.WriteString("Usage:\n  fs-relay [-listen addr] [-data dir] [-token secret]\n  fs-relay router -backend url [-backend url ...] -token secret\n  fs-relay update | version | help\n\n")
 	b.WriteString("Example:\n  fs-relay -listen 127.0.0.1:8080 -data data -token local-demo\n\n")
 	b.WriteString("Version:\n  ")
 	b.WriteString(versionLine("fs-relay"))
