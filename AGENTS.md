@@ -46,8 +46,8 @@ RFC 2119 and RFC 8174. When you depart from a SHOULD, say so and why in the PR.
 ## Agent Tooling (aaah)
 
 - Agents MUST author file creates, edits, refactors, and deletes through
-  `aaah <<'JSONL'` (one JSON task per line; `pip3 install -U 'aaah[golang]>=0.4.8'`) in
-  one planned, idempotent Ansible task list. Agents MUST NOT use ad-hoc inline
+  `aaah <<'JSONL'` (one JSON task per line; `pip3 install aaah`) in one
+  planned, idempotent Ansible task list. Agents MUST NOT use ad-hoc inline
   scripts, shell redirection, or built-in edit tools for those changes.
 - Agents MUST put every file change of the chore in one task list. A task list
   can create, edit, move, and delete files, so agents MUST NOT split the chore
@@ -64,21 +64,20 @@ RFC 2119 and RFC 8174. When you depart from a SHOULD, say so and why in the PR.
 - **How `aaah` differs from `ansible-playbook`:**
   - Pipe JSONL (`{...}` per line) with named raw blocks (`<<< @name` …
     `>>> @name` bound via `"@key": "name"`) on stdin.
-  - Runs `aider_edit`, `text_replace`, `copy`, `file`, `go_move`,
-    `go_refactor`, and `go_restructure` directly in-process.
-  - Agents SHOULD prefer Go AST tasks over rewriting files: `go_move`
-    (`go_src`, `go_dest`, `go_func`), `go_refactor` (`op`:
-    `rename`|`extract`|`imports`|`modernize`; `path`, `symbol`?, `to`?,
-    `lines`?), `go_restructure` (`gofmt -r` `pattern`+`goal`, or `rf`
-    `script`; `paths`?).
+  - Runs `aider_edit`, `text_replace`, `copy`, `file`, `ast_refactor`, and `ast_restructure` directly in-process.
+  - Agents SHOULD prefer Go AST tasks over rewriting files: `ast_refactor`
+    (`op`: `rename`|`move`|`extract`|`imports`|`modernize`; `path`, `symbol`?,
+    `to`?, `lines`?), `ast_restructure` (`pattern`+`goal` or `script`;
+    `paths`?).
   - For literal edits: `aider_edit` (`@blocks`, `autofix`?) for multi-line
     Aider `SEARCH/REPLACE` blocks (file path above each block);
     `text_replace` (`edits: [{path, old_text, new_text, replace_all?}]`,
     `autofix`?) for exact substring edits.
   - Auto-verifies idempotency (`--check`), creates parent dirs on `copy`,
     keeps `{{ }}`/`${{ }}` literal when no vars apply, and validates
-    `.go`/`.py`/`.json`/`.yml`/`.xml`/`.svg`/`.ini` before write.
-  - `go_move` auto-creates missing `go_dest` and updates imports.
+    `.py`/`.go`/`.js`/`.ts`/`.tsx`/`.jsx`/`.json`/`.yml`/`.xml`/`.svg`/`.ini`
+    before write.
+  - `ast_refactor` (`op: move`) auto-creates missing destination files/folders.
   - Stores retry and undo state outside the repo (`aaah --retry
     [--from-failed]`, `aaah undo`) so `git status` stays clean.
 - Most used tasks, one batch:
@@ -96,7 +95,7 @@ RFC 2119 and RFC 8174. When you depart from a SHOULD, say so and why in the PR.
   {"copy": {"dest": "docs/note.md", "content": "# Note\n"}}
   {"aider_edit": {"@blocks": "b"}}
   {"text_replace": {"edits": [{"path": "README.md", "old_text": "v1", "new_text": "v2"}]}}
-  {"go_refactor": {"op": "rename", "path": "internal/local/file.go", "symbol": "Tree.WriteAt", "to": "writeAt"}}
+  {"ast_refactor": {"op": "rename", "path": "internal/local/file.go", "symbol": "Tree.WriteAt", "to": "writeAt"}}
   JSONL
   ```
 <!-- /aaah -->
