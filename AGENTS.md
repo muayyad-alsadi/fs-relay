@@ -23,6 +23,8 @@ RFC 2119 and RFC 8174. When you depart from a SHOULD, say so and why in the PR.
     `--signatures-only` or `--token-budget=2000` to keep it short.
   - `ripwire . --callers=SYM` and `--callees=SYM`: one hop up or down.
   - `ripwire . --impact=SYM`: the blast radius, before you change SYM.
+  - `ripwire . --expand=SYM`: verify exact signature/body before calling `SYM` (never guess names or arg counts).
+  - `ripwire . --for="<task>" --exemplar`: reuse existing helpers before writing a new one.
   - A hook enforces this in Claude Code, Codex, Cursor, Gemini CLI, and
     OpenCode: a search before any ripwire call in the session is
     blocked, with the reason. A search that reads a pipe
@@ -60,34 +62,40 @@ RFC 2119 and RFC 8174. When you depart from a SHOULD, say so and why in the PR.
   section is complete.
 - Agents SHOULD log any failure departure in `docs/agents/failure-acks.md`.
 - **How `aaah` differs from `ansible-playbook`:**
-  - Accepts JSONL (`{...}` per line), named raw blocks (`<<< @name` …
-    `>>> @name` bound to any key via `"@key": "name"`), or bare YAML
-    (`- ...`) on stdin. Agents SHOULD prefer JSONL (one short task per file;
-    use `<<< @name` for multi-line or quote-heavy text).
-  - Runs `text_replace`, `copy`, `file`, `go_move`, `go_refactor`, and
-    `go_restructure` directly as tasks in-process (`include_role` also works).
-    Agents SHOULD prefer `text_replace` over `blockinfile` when comment
-    markers are unwanted.
-  - Agents SHOULD prefer Go AST tasks over rewriting files: `go_move` (`go_src`, `go_dest`,
-    `go_func`), `go_refactor` (`op`: `rename`|`extract`|`imports`|`modernize`;
-    `path`, `symbol`?, `to`?, `lines`?, `expr`?, `root`?), `go_restructure`
-    (`gofmt -r` `pattern`+`goal`, or `rf` `script`; `paths`?, `root`?),
-    `text_replace` (`edits`, `autofix`?, `replace_all`?).
-  - Verifies idempotency automatically with `--check` (`--no-verify` to opt
-    out). `copy` creates parent dirs and keeps literal `{{ }}`/`${{ }}`
-    when no Ansible vars apply; both `copy` and `text_replace` validate
-    `.go`/`.py`/`.json`/`.yml`/`.xml`/`.svg`/`.ini` before write
-    (`validate: false` to opt out).
-  - `go_move` auto-creates missing `go_dest` with the source package and
-    updates imports cleanly.
+  - Pipe JSONL (`{...}` per line) with named raw blocks (`<<< @name` …
+    `>>> @name` bound via `"@key": "name"`) on stdin.
+  - Runs `aider_edit`, `text_replace`, `copy`, `file`, `go_move`,
+    `go_refactor`, and `go_restructure` directly in-process.
+  - Agents SHOULD prefer Go AST tasks over rewriting files: `go_move`
+    (`go_src`, `go_dest`, `go_func`), `go_refactor` (`op`:
+    `rename`|`extract`|`imports`|`modernize`; `path`, `symbol`?, `to`?,
+    `lines`?), `go_restructure` (`gofmt -r` `pattern`+`goal`, or `rf`
+    `script`; `paths`?).
+  - For literal edits: `aider_edit` (`@blocks`, `autofix`?) for multi-line
+    Aider `SEARCH/REPLACE` blocks (file path above each block);
+    `text_replace` (`edits: [{path, old_text, new_text, replace_all?}]`,
+    `autofix`?) for exact substring edits.
+  - Auto-verifies idempotency (`--check`), creates parent dirs on `copy`,
+    keeps `{{ }}`/`${{ }}` literal when no vars apply, and validates
+    `.go`/`.py`/`.json`/`.yml`/`.xml`/`.svg`/`.ini` before write.
+  - `go_move` auto-creates missing `go_dest` and updates imports.
   - Stores retry and undo state outside the repo (`aaah --retry
     [--from-failed]`, `aaah undo`) so `git status` stays clean.
 - Most used tasks, one batch:
 
   ```bash
   aaah <<'JSONL'
+  <<< @b
+  cmd/app/main.go
+  <<<<<<< SEARCH
+  	return err
+  =======
+  	return fmt.Errorf("open: %w", err)
+  >>>>>>> REPLACE
+  >>> @b
   {"copy": {"dest": "docs/note.md", "content": "# Note\n"}}
-  {"text_replace": {"edits": [{"path": "cmd/app/main.go", "old_text": "\treturn err\n", "new_text": "\treturn fmt.Errorf(\"open: %w\", err)\n"}]}}
+  {"aider_edit": {"@blocks": "b"}}
+  {"text_replace": {"edits": [{"path": "README.md", "old_text": "v1", "new_text": "v2"}]}}
   {"go_refactor": {"op": "rename", "path": "internal/local/file.go", "symbol": "Tree.WriteAt", "to": "writeAt"}}
   JSONL
   ```
