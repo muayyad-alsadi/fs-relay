@@ -1,7 +1,7 @@
 # `aaah` Reference (Go)
 
 `aaah` runs idempotent Ansible task lists for authoring code edits, creates,
-refactors, and deletes (`pip3 install 'aaah[golang]'`). Bundled roles and their
+refactors, and deletes (`pip3 install -U 'aaah[golang]>=0.4.8'`). Bundled roles and their
 vars are listed below; do not run `aaah --roles`.
 
 ## `aaah`-Specific Behavior

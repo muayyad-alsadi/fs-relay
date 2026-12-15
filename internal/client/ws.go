@@ -20,24 +20,25 @@ import (
 
 // Socket is one websocket to /ws/<namespace>. Calls overlap; the id matches each reply.
 type Socket struct {
-	conn     *websocket.Conn
-	endpoint string
-	url      string
-	ns       string
-	token    string
-	closed   atomic.Bool
-	mu       sync.Mutex
-	wmu      sync.Mutex
-	next     uint64
-	waiters  map[uint64]chan wire.Reply
-	evicts   *evictQueue
-	rel      chan struct{}
-	dead     chan struct{}
-	stopped  chan struct{}
-	joined   chan struct{}
-	joinOnce sync.Once
-	id       string
-	err      error
+	conn      *websocket.Conn
+	endpoint  string
+	url       string
+	ns        string
+	token     string
+	closed    atomic.Bool
+	mu        sync.Mutex
+	wmu       sync.Mutex
+	next      uint64
+	waiters   map[uint64]chan wire.Reply
+	evicts    *evictQueue
+	rel       chan struct{}
+	dead      chan struct{}
+	stopped   chan struct{}
+	joined    chan struct{}
+	joinOnce  sync.Once
+	id        string
+	onSession atomic.Pointer[func(string)]
+	err       error
 }
 
 // Dial opens the websocket. Close stops the reader.
@@ -203,6 +204,15 @@ func (s *Socket) setSession(id string) {
 // ID returns the server-signed client ID assigned on hello.
 func (s *Socket) ID() string {
 	return s.session()
+}
+
+// SetOnSession registers a callback invoked with the new client ID on reconnect.
+func (s *Socket) SetOnSession(fn func(string)) {
+	if fn == nil {
+		s.onSession.Store(nil)
+		return
+	}
+	s.onSession.Store(&fn)
 }
 
 func (s *Socket) session() string {
@@ -422,6 +432,9 @@ func (s *Socket) named(id string, already, again bool) error {
 	s.markJoined()
 	noteSession(s.url, id, again)
 	if again {
+		if fp := s.onSession.Load(); fp != nil && *fp != nil {
+			(*fp)(id)
+		}
 		s.evicts.push(wire.Change{})
 	}
 	return nil

@@ -55,6 +55,7 @@ type router struct {
 func newRouter(cfg routerConfig) *router {
 	tr := &http.Transport{
 		DialContext:           (&net.Dialer{Timeout: cfg.backendTimeout}).DialContext,
+		TLSHandshakeTimeout:   cfg.backendTimeout,
 		ResponseHeaderTimeout: cfg.backendTimeout,
 		MaxIdleConns:          128,
 		MaxIdleConnsPerHost:   32,
@@ -115,11 +116,21 @@ func allowReadOnly(req wire.Request) bool {
 	}
 }
 
+func (rt *router) markBackendErr(ctx context.Context, b *routerBackend) {
+	if ctx.Err() != nil {
+		return
+	}
+	rt.pool.markDown(b)
+}
+
 func (rt *router) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	cands := rt.pool.candidates()
 	for _, b := range cands {
 		resp, err := rt.doHTTPBackend(r, b)
 		if err != nil {
+			if r.Context().Err() != nil {
+				return
+			}
 			rt.pool.markDown(b)
 			continue
 		}
@@ -226,7 +237,7 @@ func (rt *router) forwardFS(w http.ResponseWriter, r *http.Request, b *routerBac
 	}
 	resp, err := rt.client.Do(req)
 	if err != nil {
-		rt.pool.markDown(b)
+		rt.markBackendErr(r.Context(), b)
 		http.Error(w, "backend unavailable", http.StatusBadGateway)
 		return
 	}
@@ -363,7 +374,7 @@ func parseBackendURLs(raw []string) ([]*url.URL, error) {
 
 func parseOneBackendURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" {
 		return nil, fmt.Errorf("invalid -backend URL %q", raw)
 	}
 	u.Path = strings.TrimRight(u.Path, "/")

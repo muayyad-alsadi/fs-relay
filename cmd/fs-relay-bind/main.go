@@ -156,7 +156,7 @@ func mountAndWait(mnt string, f *bindFlags, base, tk string) error {
 	defer cancel()
 	go k.loop(ctx, events)
 	root := newRoot(c, k)
-	defer attachRaw(root, base, f.ns, tk, callerClientID(c), f.useRaw)()
+	defer attachRaw(root, base, f.ns, tk, c, f.useRaw)()
 	server, err := fs.Mount(mnt, root, mountOptions(f.allowOther, f.debug, f.ns))
 	if err != nil {
 		return mountError(err)
@@ -176,17 +176,20 @@ func callerClientID(c caller) string {
 	return ""
 }
 
-func attachRaw(root *node, url, ns, token, clientID string, on bool) func() {
+func attachRaw(root *node, url, ns, token string, c caller, on bool) func() {
 	if !on {
 		return func() {}
 	}
-	raw, err := client.DialRawWithClient(context.Background(), url, ns, token, clientID)
+	raw, err := client.DialRawWithClient(context.Background(), url, ns, token, callerClientID(c))
 	if client.Refused(err) {
 		log.Fatalf("fs-relay-bind: %v", err)
 	}
 	if err != nil {
 		log.Printf("fs-relay-bind: large transfers remain on the main connection: %v", err)
 		return func() {}
+	}
+	if hook, ok := c.(interface{ SetOnSession(func(string)) }); ok {
+		hook.SetOnSession(raw.ResetClient)
 	}
 	root.r = raw
 	root.rawMin = raw.Min()

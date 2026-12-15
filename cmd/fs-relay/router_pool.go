@@ -19,11 +19,18 @@ type routerBackend struct {
 	inflight      atomic.Int64
 }
 
-type halfFlow struct {
-	backend   *routerBackend
+type halfReservation struct {
 	clientKey string
 	expiresAt time.Time
-	active    bool
+}
+
+type halfFlow struct {
+	backend      *routerBackend
+	clientKey    string
+	rawExpiresAt time.Time
+	rawPending   bool
+	streamOpen   bool
+	graceUntil   time.Time
 }
 
 type routerPool struct {
@@ -34,9 +41,10 @@ type routerPool struct {
 	now          func() time.Time
 	next         atomic.Uint64
 
-	mu      sync.Mutex
-	flows   map[string]*halfFlow
-	pending map[string]int
+	mu           sync.Mutex
+	nextResID    uint64
+	reservations map[uint64]halfReservation
+	flows        map[string]*halfFlow
 }
 
 func newRouterPool(urls []*url.URL, cooldown, halfTTL time.Duration) *routerPool {
@@ -51,8 +59,8 @@ func newRouterPool(urls []*url.URL, cooldown, halfTTL time.Duration) *routerPool
 		halfTTL:      halfTTL,
 		maxHalfFlows: defaultMaxHalfFlows,
 		now:          time.Now,
+		reservations: map[uint64]halfReservation{},
 		flows:        map[string]*halfFlow{},
-		pending:      map[string]int{},
 	}
 }
 
@@ -107,72 +115,133 @@ func (p *routerPool) pick() *routerBackend {
 	return cands[0]
 }
 
-func (p *routerPool) pruneLocked(now time.Time) {
-	for id, f := range p.flows {
-		if f.active || !now.After(f.expiresAt) {
-			continue
+func (p *routerPool) pruneReservationsLocked(now time.Time) {
+	for id, res := range p.reservations {
+		if now.After(res.expiresAt) {
+			delete(p.reservations, id)
 		}
-		p.dropPendingLocked(f.clientKey)
-		delete(p.flows, id)
 	}
 }
 
-func (p *routerPool) dropPendingLocked(clientKey string) {
-	n := p.pending[clientKey] - 1
-	if n <= 0 {
-		delete(p.pending, clientKey)
-	} else {
-		p.pending[clientKey] = n
+func (p *routerPool) pruneFlowsLocked(now time.Time) {
+	for id, f := range p.flows {
+		if f.rawPending && now.After(f.rawExpiresAt) {
+			f.rawPending = false
+		}
+		if !f.streamOpen && now.After(f.graceUntil) {
+			delete(p.flows, id)
+		}
 	}
 }
 
-func (p *routerPool) reserveHalfFlow(clientKey string) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.pruneLocked(p.now())
-	if p.pending[clientKey] >= p.maxHalfFlows {
-		return errTooManyHalfFlows
-	}
-	p.pending[clientKey]++
-	return nil
+func (p *routerPool) pruneLocked(now time.Time) {
+	p.pruneReservationsLocked(now)
+	p.pruneFlowsLocked(now)
 }
 
-func (p *routerPool) bindHalfFlow(signedID, clientKey string, b *routerBackend) {
+func (p *routerPool) pendingCountLocked(clientKey string) int {
+	n := 0
+	for _, res := range p.reservations {
+		if res.clientKey == clientKey {
+			n++
+		}
+	}
+	for _, f := range p.flows {
+		if f.rawPending && f.clientKey == clientKey {
+			n++
+		}
+	}
+	return n
+}
+
+func (p *routerPool) reserveHalfFlow(clientKey string) (uint64, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := p.now()
 	p.pruneLocked(now)
-	if old, ok := p.flows[signedID]; ok && !old.active {
-		p.dropPendingLocked(old.clientKey)
+	if p.pendingCountLocked(clientKey) >= p.maxHalfFlows {
+		return 0, errTooManyHalfFlows
 	}
-	p.flows[signedID] = &halfFlow{
-		backend:   b,
+	p.nextResID++
+	id := p.nextResID
+	p.reservations[id] = halfReservation{
 		clientKey: clientKey,
 		expiresAt: now.Add(p.halfTTL),
 	}
+	return id, nil
 }
 
-// matchFlow pairs a follow-up /raw request with its router-chosen backend and
-// completes the half-flow slot when it is still pending.
+// bindHalfFlow converts an unexpired reservation into a live flow binding.
+// Returns false if the reservation already expired.
+func (p *routerPool) bindHalfFlow(resID uint64, signedID, clientKey string, b *routerBackend) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := p.now()
+	p.pruneLocked(now)
+	if _, ok := p.reservations[resID]; !ok {
+		return false
+	}
+	delete(p.reservations, resID)
+	p.flows[signedID] = &halfFlow{
+		backend:      b,
+		clientKey:    clientKey,
+		rawExpiresAt: now.Add(p.halfTTL),
+		rawPending:   true,
+		streamOpen:   true,
+	}
+	return true
+}
+
+// reconnectFlow returns the existing healthy backend for a client reconnecting
+// within the short grace window, re-opening its stream binding.
+func (p *routerPool) reconnectFlow(signedID string) (*routerBackend, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := p.now()
+	p.pruneLocked(now)
+	f, ok := p.flows[signedID]
+	if !ok || !p.isHealthy(f.backend, now.UnixNano()) {
+		return nil, false
+	}
+	f.streamOpen = true
+	return f.backend, true
+}
+
+// matchFlow pairs a follow-up /raw request with its router-chosen backend.
+// A pending half-flow completes and frees its budget slot when attached within
+// the short continuation window.
 func (p *routerPool) matchFlow(signedID string) (*routerBackend, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := p.now()
 	p.pruneLocked(now)
 	f, ok := p.flows[signedID]
-	if !ok {
+	if !ok || !f.streamOpen {
 		return nil, false
 	}
-	if !f.active {
-		if now.After(f.expiresAt) {
-			p.dropPendingLocked(f.clientKey)
-			delete(p.flows, signedID)
+	if f.rawPending {
+		if now.After(f.rawExpiresAt) {
+			f.rawPending = false
 			return nil, false
 		}
-		f.active = true
-		p.dropPendingLocked(f.clientKey)
+		f.rawPending = false
+		return f.backend, true
+	}
+	// Already paired earlier while stream is open (e.g. additional pooled raw conns),
+	// or expired before first raw attach: distinguish via zero vs non-zero rawExpiresAt.
+	if !f.rawExpiresAt.IsZero() && now.After(f.rawExpiresAt) {
+		return nil, false
 	}
 	return f.backend, true
+}
+
+func (p *routerPool) markFlowRawPaired(signedID string) {
+	p.mu.Lock()
+	if f, ok := p.flows[signedID]; ok {
+		f.rawPending = false
+		f.rawExpiresAt = time.Time{}
+	}
+	p.mu.Unlock()
 }
 
 func (p *routerPool) pickForClient(signedID string) *routerBackend {
@@ -188,21 +257,22 @@ func (p *routerPool) pickForClient(signedID string) *routerBackend {
 	return p.pick()
 }
 
-// endFlow releases a bound flow by signedID, or cancels an unbound reservation
-// by clientKey when signedID is empty.
-func (p *routerPool) endFlow(signedID, clientKey string) {
+// closeFlow marks a bound stream closed and starts its short reconnect grace
+// window; when signedID is empty it cancels the pending reservation instead.
+func (p *routerPool) closeFlow(signedID string, resID uint64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if resID != 0 {
+		delete(p.reservations, resID)
+	}
 	if signedID == "" {
-		p.dropPendingLocked(clientKey)
 		return
 	}
 	f, ok := p.flows[signedID]
 	if !ok {
 		return
 	}
-	if !f.active {
-		p.dropPendingLocked(f.clientKey)
-	}
-	delete(p.flows, signedID)
+	f.streamOpen = false
+	f.rawPending = false
+	f.graceUntil = p.now().Add(p.halfTTL)
 }

@@ -104,6 +104,9 @@ func TestRouterParseFlags(t *testing.T) {
 	}{
 		{"missing backend", []string{"-token", "secret-1234"}, true, "", ""},
 		{"invalid scheme", []string{"-backend", "ftp://node1:8080", "-token", "secret-1234"}, true, "", ""},
+		{"query in backend", []string{"-backend", "http://node1:8080?x=1", "-token", "secret-1234"}, true, "", ""},
+		{"empty query in backend", []string{"-backend", "http://node1:8080?", "-token", "secret-1234"}, true, "", ""},
+		{"fragment in backend", []string{"-backend", "http://node1:8080#part", "-token", "secret-1234"}, true, "", ""},
 		{"duplicate backend", []string{"-backend", "http://node1:8080/", "-backend", "http://node1:8080", "-token", "secret-1234"}, true, "", ""},
 		{"missing tokens", []string{"-backend", "http://node1:8080"}, true, "", ""},
 		{"conflicting client flags", []string{"-backend", "http://node1:8080", "-token", "secret-1234", "-token-file", tokFile}, true, "", ""},
@@ -390,5 +393,101 @@ func TestRouterSeparateBackendToken(t *testing.T) {
 	u, _ := url.Parse("https://example.com")
 	if got := dialHostPort(u); got != "example.com:443" {
 		t.Fatalf("dialHostPort = %q, want example.com:443", got)
+	}
+}
+
+func TestRouterClientCancelDoesNotMarkBackendDown(t *testing.T) {
+	const tok = "router-secret-5"
+	release := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release
+	}))
+	t.Cleanup(func() { close(release); slow.Close() })
+
+	_, srv := startTestRouter(t, tok, tok, slow.URL)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/http/docs/a.txt", nil)
+	req.Header.Set(wire.TokenHeader, wire.TokenScheme+" "+tok)
+	if resp, err := http.DefaultClient.Do(req); err == nil {
+		resp.Body.Close()
+	}
+	assertHealthz(t, srv.URL, http.StatusOK)
+}
+
+func TestRouterPoolReservationExpiryAndJoinAffinity(t *testing.T) {
+	urls, _ := parseBackendURLs([]string{"http://node1:8080", "http://node2:8080"})
+	pool := newRouterPool(urls, 5*time.Second, 5*time.Second)
+	pool.maxHalfFlows = 1
+	now := time.Unix(3000, 0)
+	pool.now = func() time.Time { return now }
+
+	// Unbound reservation expires after halfTTL and rejects late binding.
+	resID, err := pool.reserveHalfFlow("10.0.0.1")
+	if err != nil {
+		t.Fatalf("reserve: %v", err)
+	}
+	if _, err := pool.reserveHalfFlow("10.0.0.1"); !errors.Is(err, errTooManyHalfFlows) {
+		t.Fatalf("expected 429 while reservation pending, got %v", err)
+	}
+	now = now.Add(6 * time.Second)
+	if pool.bindHalfFlow(resID, "cid.sig", "10.0.0.1", pool.backends[0]) {
+		t.Fatalf("expected late bind after reservation expiry to fail")
+	}
+
+	// Open stream keeps POST affinity past halfTTL even without /raw attach.
+	resID, err = pool.reserveHalfFlow("10.0.0.1")
+	if err != nil {
+		t.Fatalf("reserve after expiry: %v", err)
+	}
+	if !pool.bindHalfFlow(resID, "cid.sig", "10.0.0.1", pool.backends[0]) {
+		t.Fatalf("bindHalfFlow failed")
+	}
+	now = now.Add(6 * time.Second)
+	if got := pool.pickForClient("cid.sig"); got != pool.backends[0] {
+		t.Fatalf("POST affinity lost while join stream open: got %v", got)
+	}
+	// Late /raw attach after halfTTL is still rejected.
+	if _, ok := pool.matchFlow("cid.sig"); ok {
+		t.Fatalf("expected expired /raw attach to fail")
+	}
+	// Closing stream starts short grace window; after grace it is purged.
+	pool.closeFlow("cid.sig", 0)
+	if b, ok := pool.reconnectFlow("cid.sig"); !ok || b != pool.backends[0] {
+		t.Fatalf("reconnect within grace window failed: %v %v", b, ok)
+	}
+	pool.closeFlow("cid.sig", 0)
+	now = now.Add(6 * time.Second)
+	if _, ok := pool.reconnectFlow("cid.sig"); ok {
+		t.Fatalf("expected reconnect after grace window to fail")
+	}
+}
+
+func TestRouterOversizedRawRequestClosesConn(t *testing.T) {
+	const tok = "router-secret-6"
+	files := map[string][]byte{"f.txt": []byte("hello")}
+	b1 := startTestBackend(t, tok, files)
+	_, srv := startTestRouter(t, tok, tok, b1.srv.URL)
+
+	ctx := context.Background()
+	sock, err := client.Dial(ctx, srv.URL, "docs", tok)
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer sock.Close()
+	raw, err := client.DialRawWithClient(ctx, srv.URL, "docs", tok, sock.ID())
+	if err != nil {
+		t.Fatalf("DialRawWithClient: %v", err)
+	}
+	defer raw.Close()
+
+	oversized := make([]byte, raw.Max()+1)
+	if _, err := raw.Write(ctx, 1, 0, oversized); err == nil {
+		t.Fatalf("expected oversized RawWrite to fail")
+	} else {
+		var we *wire.Error
+		if errors.As(err, &we) {
+			t.Fatalf("expected connection close on oversized raw request, got wire error %v", we)
+		}
 	}
 }

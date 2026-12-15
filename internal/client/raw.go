@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -25,7 +26,8 @@ type Raw struct {
 	host     string
 	path     string
 	token    string
-	clientID string
+	clientID atomic.Pointer[string]
+	gen      atomic.Uint64
 	min      int
 	max      int
 	idle     chan *net.TCPConn
@@ -52,14 +54,14 @@ func DialRawWithClient(ctx context.Context, baseURL, ns, token, clientID string)
 		return nil, err
 	}
 	r := &Raw{
-		host:     host,
-		path:     path,
-		token:    token,
-		clientID: clientID,
-		idle:     make(chan *net.TCPConn, rawConns),
-		slots:    make(chan struct{}, rawConns),
-		done:     make(chan struct{}),
+		host:  host,
+		path:  path,
+		token: token,
+		idle:  make(chan *net.TCPConn, rawConns),
+		slots: make(chan struct{}, rawConns),
+		done:  make(chan struct{}),
 	}
+	r.clientID.Store(&clientID)
 	c, min, max, err := r.handshake(ctx)
 	if err != nil {
 		return nil, err
@@ -76,18 +78,32 @@ func (r *Raw) Min() int { return r.min }
 // Max is the largest transfer one frame may carry.
 func (r *Raw) Max() int { return r.max }
 
-// Close closes idle connections. A transfer already running finishes on its own.
-func (r *Raw) Close() error {
-	r.once.Do(func() { close(r.done) })
+// ResetClient updates the server-signed client ID and drops idle raw sockets
+// so subsequent transfers re-pair with the current backend after a reconnect.
+func (r *Raw) ResetClient(clientID string) {
+	id := clientID
+	r.clientID.Store(&id)
+	r.gen.Add(1)
+	r.drainIdle()
+}
+
+func (r *Raw) drainIdle() {
 	for {
 		select {
 		case c := <-r.idle:
 			c.Close()
 			<-r.slots
 		default:
-			return nil
+			return
 		}
 	}
+}
+
+// Close closes idle connections. A transfer already running finishes on its own.
+func (r *Raw) Close() error {
+	r.once.Do(func() { close(r.done) })
+	r.drainIdle()
+	return nil
 }
 
 // ReadInto reads a reply into dest. dest must hold the requested length.
@@ -101,7 +117,7 @@ func (r *Raw) Write(ctx context.Context, fh uint64, off int64, data []byte) (int
 }
 
 func (r *Raw) exchange(ctx context.Context, op uint16, ino, fh uint64, off int64, n int, buf []byte, pipeW int) (int, error) {
-	c, err := r.get(ctx)
+	c, gen, err := r.get(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -109,7 +125,7 @@ func (r *Raw) exchange(ctx context.Context, op uint16, ino, fh uint64, off int64
 	got, err := transfer(ctx, c, op, ino, fh, off, n, buf, pipeW)
 	fired := !stop()
 	_ = c.SetDeadline(time.Time{})
-	r.put(c, !fired && (err == nil || isWire(err)))
+	r.put(c, gen, !fired && (err == nil || isWire(err)))
 	return got, err
 }
 
@@ -209,33 +225,44 @@ func isWire(err error) bool {
 	return errors.As(err, &w)
 }
 
-func (r *Raw) get(ctx context.Context) (*net.TCPConn, error) {
+func (r *Raw) get(ctx context.Context) (*net.TCPConn, uint64, error) {
+	gen := r.gen.Load()
 	select {
 	case <-r.done:
-		return nil, net.ErrClosed
+		return nil, 0, net.ErrClosed
 	case c := <-r.idle:
-		return c, nil
+		if r.gen.Load() == gen {
+			return c, gen, nil
+		}
+		c.Close()
+		<-r.slots
 	default:
 	}
+	gen = r.gen.Load()
 	select {
 	case <-r.done:
-		return nil, net.ErrClosed
+		return nil, 0, net.ErrClosed
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, 0, ctx.Err()
 	case c := <-r.idle:
-		return c, nil
+		if r.gen.Load() == gen {
+			return c, gen, nil
+		}
+		c.Close()
+		<-r.slots
+		return r.get(ctx)
 	case r.slots <- struct{}{}:
 		c, _, _, err := r.handshake(ctx)
 		if err != nil {
 			<-r.slots
-			return nil, err
+			return nil, 0, err
 		}
-		return c, nil
+		return c, gen, nil
 	}
 }
 
-func (r *Raw) put(c *net.TCPConn, keep bool) {
-	if !keep {
+func (r *Raw) put(c *net.TCPConn, gen uint64, keep bool) {
+	if !keep || gen != r.gen.Load() {
 		c.Close()
 		<-r.slots
 		return
@@ -255,7 +282,11 @@ func (r *Raw) handshake(ctx context.Context) (*net.TCPConn, int, int, error) {
 		return nil, 0, 0, fmt.Errorf("raw dial: %w", err)
 	}
 	tcp := c.(*net.TCPConn)
-	if err := writeUpgrade(tcp, r.host, r.path, r.token, r.clientID); err != nil {
+	var cid string
+	if p := r.clientID.Load(); p != nil {
+		cid = *p
+	}
+	if err := writeUpgrade(tcp, r.host, r.path, r.token, cid); err != nil {
 		tcp.Close()
 		return nil, 0, 0, err
 	}

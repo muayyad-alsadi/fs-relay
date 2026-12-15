@@ -24,7 +24,7 @@ RFC 2119 and RFC 8174. When you depart from a SHOULD, say so and why in the PR.
   - `ripwire . --callers=SYM` and `--callees=SYM`: one hop up or down.
   - `ripwire . --impact=SYM`: the blast radius, before you change SYM.
   - `ripwire . --expand=SYM`: verify exact signature/body before calling `SYM` (never guess names or arg counts).
-  - `ripwire . --for="<task>" --exemplar`: reuse existing helpers before writing a new one.
+  - `ripwire . --exemplar="<task>"`: reuse existing helpers before writing a new one.
   - A hook enforces this in Claude Code, Codex, Cursor, Gemini CLI, and
     OpenCode: a search before any ripwire call in the session is
     blocked, with the reason. A search that reads a pipe
@@ -46,7 +46,7 @@ RFC 2119 and RFC 8174. When you depart from a SHOULD, say so and why in the PR.
 ## Agent Tooling (aaah)
 
 - Agents MUST author file creates, edits, refactors, and deletes through
-  `aaah <<'JSONL'` (one JSON task per line; `pip3 install 'aaah[golang]'`) in
+  `aaah <<'JSONL'` (one JSON task per line; `pip3 install -U 'aaah[golang]>=0.4.8'`) in
   one planned, idempotent Ansible task list. Agents MUST NOT use ad-hoc inline
   scripts, shell redirection, or built-in edit tools for those changes.
 - Agents MUST put every file change of the chore in one task list. A task list
