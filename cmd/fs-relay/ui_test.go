@@ -36,6 +36,7 @@ func newUIFixture(t *testing.T, files map[string]string) *uiFixture {
 		}
 	}
 	fx := &uiFixture{hub: newHub(testToken), demo: filepath.Join(dir, "demo"), now: time.Now()}
+	fx.hub.adminToken = testAdminToken
 	plain, _ := handler(tree, fx.hub)
 	ui := withUI(fx.hub, tree, func() time.Time { return fx.now }, plain)
 	fx.srv = httptest.NewServer(ui)
@@ -61,7 +62,7 @@ func (fx *uiFixture) send(t *testing.T, method, target, body string, headers ...
 // login signs in and returns the Cookie header line.
 func (fx *uiFixture) login(t *testing.T) string {
 	t.Helper()
-	res, body := fx.send(t, http.MethodPost, "/ui/login", `{"token":"`+testToken+`"}`)
+	res, body := fx.send(t, http.MethodPost, "/ui/login", `{"token":"`+testAdminToken+`"}`)
 	if res.StatusCode != http.StatusNoContent || len(res.Cookies()) != 1 {
 		t.Fatalf("login %d %q", res.StatusCode, body)
 	}
@@ -69,13 +70,16 @@ func (fx *uiFixture) login(t *testing.T) string {
 	if !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Path != "/ui" || c.Secure {
 		t.Fatalf("cookie %+v", c)
 	}
-	if strings.Contains(c.Value, testToken) {
+	if strings.Contains(c.Value, testAdminToken) {
 		t.Fatal("the cookie holds the token")
 	}
 	return "Cookie: " + c.Name + "=" + c.Value
 }
 
-const bearerLine = "Authorization: Bearer " + testToken
+const (
+	testAdminToken = "test-admin-token"
+	bearerLine     = "Authorization: Bearer " + testAdminToken
+)
 
 func TestUILogin(t *testing.T) {
 	fx := newUIFixture(t, nil)
@@ -84,6 +88,7 @@ func TestUILogin(t *testing.T) {
 		want       int
 	}{
 		{name: "wrong", body: `{"token":"wrong-token"}`, want: http.StatusUnauthorized},
+		{name: "mount token", body: `{"token":"` + testToken + `"}`, want: http.StatusUnauthorized},
 		{name: "missing", body: `{}`, want: http.StatusUnauthorized},
 		{name: "not json", body: `token`, want: http.StatusBadRequest},
 		{name: "too large", body: `{"token":"` + strings.Repeat("a", uiLoginBody) + `"}`, want: http.StatusBadRequest},
@@ -95,7 +100,7 @@ func TestUILogin(t *testing.T) {
 			}
 		})
 	}
-	res, _ := fx.send(t, http.MethodPost, "/ui/login", `{"token":"`+testToken+`"}`, "X-Forwarded-Proto: https")
+	res, _ := fx.send(t, http.MethodPost, "/ui/login", `{"token":"`+testAdminToken+`"}`, "X-Forwarded-Proto: https")
 	if c := res.Cookies(); len(c) != 1 || !c[0].Secure {
 		t.Fatalf("cookie behind TLS %+v", c)
 	}
@@ -109,7 +114,7 @@ func TestUINeedsSession(t *testing.T) {
 	fx := newUIFixture(t, map[string]string{"f": "x"})
 	cookie := fx.login(t)
 	soon := fx.now.Add(time.Hour).Unix()
-	other := uiAuth{token: "another-token"}.value(soon)
+	other := uiAuth{token: testToken}.value(soon)
 	client := signClient(testToken, freshID(t))
 	routes := []struct{ method, target string }{
 		{http.MethodGet, "/ui/api/namespaces"},
@@ -125,8 +130,8 @@ func TestUINeedsSession(t *testing.T) {
 		{name: "none", header: "X-None: 1"},
 		{name: "cookie", header: cookie, ok: true},
 		{name: "bearer", header: bearerLine, ok: true},
-		{name: "wrong bearer", header: "Authorization: Bearer wrong-token"},
-		{name: "other token", header: "Cookie: " + uiCookie + "=" + other},
+		{name: "mount bearer", header: "Authorization: Bearer " + testToken},
+		{name: "mount token", header: "Cookie: " + uiCookie + "=" + other},
 		{name: "changed expiry", header: strings.Replace(cookie, "=", "=9", 1)},
 		{name: "mount id", header: "Cookie: " + uiCookie + "=" + client},
 		{name: "empty", header: "Cookie: " + uiCookie + "="},
@@ -145,13 +150,43 @@ func TestUINeedsSession(t *testing.T) {
 			}
 		})
 	}
-	for _, target := range []string{"/http/demo/f", "/ws/demo", "/raw/demo"} {
-		if res, _ := fx.send(t, http.MethodGet, target, "", cookie); res.StatusCode != http.StatusUnauthorized {
-			t.Fatalf("the cookie opened %s: %d", target, res.StatusCode)
+	for _, rt := range []struct{ method, target string }{
+		{http.MethodGet, "/http/demo/f"},
+		{http.MethodGet, "/ws/demo"},
+		{http.MethodGet, "/raw/demo"},
+		{http.MethodPost, "/fs/demo"},
+	} {
+		for _, header := range []string{cookie, bearerLine} {
+			if res, _ := fx.send(t, rt.method, rt.target, "", header); res.StatusCode != http.StatusUnauthorized {
+				t.Fatalf("%s opened %s: %d", header, rt.target, res.StatusCode)
+			}
 		}
 	}
-	if res, _ := fx.send(t, http.MethodPost, "/fs/demo", "", cookie); res.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("the cookie opened /fs: %d", res.StatusCode)
+}
+
+func TestNoUI(t *testing.T) {
+	for _, tc := range []struct {
+		name, admin string
+		status      int
+		link        bool
+	}{
+		{name: "on", admin: testAdminToken, status: http.StatusOK, link: true},
+		{name: "off", status: http.StatusNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHub(testToken)
+			h.adminToken = tc.admin
+			hnd, _ := handler(newTestTree(t), h)
+			fx := &uiFixture{srv: httptest.NewServer(hnd)}
+			t.Cleanup(fx.srv.Close)
+			if res, _ := fx.send(t, http.MethodGet, "/ui/", ""); res.StatusCode != tc.status {
+				t.Fatalf("/ui/ %d", res.StatusCode)
+			}
+			_, page := fx.send(t, http.MethodGet, "/", "", "Accept: text/html")
+			if strings.Contains(page, `href="/ui/"`) != tc.link {
+				t.Fatalf("link in the welcome page: want %v", tc.link)
+			}
+		})
 	}
 }
 

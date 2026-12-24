@@ -234,7 +234,7 @@ async function signIn(event) {
   event.preventDefault();
   const res = await fetch("/ui/login", { method: "POST", body: JSON.stringify({ token: $("token").value.trim() }) });
   if (!res.ok) {
-    $("signin-note").textContent = res.status === 401 ? "This is not the server's token." : "The server refused the request.";
+    $("signin-note").textContent = res.status === 401 ? "This is not the admin token." : "The server refused the request.";
     return;
   }
   $("token").value = "";

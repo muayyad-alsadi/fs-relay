@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"log"
@@ -26,17 +27,82 @@ func chooseToken(given, file string) (string, error) {
 		return readTokenFile(file)
 	}
 	if given == "" {
-		token, err := newToken()
-		if err != nil {
-			return "", err
-		}
-		fmt.Fprintf(os.Stderr, "fs-relay: token %s\n", token)
-		return token, nil
+		return printToken("token")
 	}
 	if err := wire.CheckToken(given); err != nil {
 		return "", err
 	}
 	return given, nil
+}
+
+// printToken makes a token and shows it once, on standard error.
+func printToken(name string) (string, error) {
+	token, err := newToken()
+	if err != nil {
+		return "", err
+	}
+	fmt.Fprintf(os.Stderr, "fs-relay: %s %s\n", name, token)
+	return token, nil
+}
+
+// tokenFlags is the pair -name and -name-file.
+type tokenFlags struct {
+	set         *flag.FlagSet
+	name        string
+	value, file *string
+}
+
+func newTokenFlags(set *flag.FlagSet, name, what string) tokenFlags {
+	return tokenFlags{
+		set:   set,
+		name:  name,
+		value: set.String(name, "", what+"; printed when omitted"),
+		file:  set.String(name+"-file", "", "read the "+what+" from this file (mode 600)"),
+	}
+}
+
+// passed reports whether the command line has the value and the file flag.
+func (tf tokenFlags) passed() (value, file bool) {
+	tf.set.Visit(func(f *flag.Flag) {
+		value = value || f.Name == tf.name
+		file = file || f.Name == tf.name+"-file"
+	})
+	return value, file
+}
+
+// token reads the pair, or makes a token when neither flag was passed.
+func (tf tokenFlags) token() (string, error) {
+	value, file := tf.passed()
+	if err := checkTokenPair(value, file, *tf.value, *tf.file, "-"+tf.name, "-"+tf.name+"-file"); err != nil {
+		return "", err
+	}
+	if !value && !file {
+		return printToken(strings.ReplaceAll(tf.name, "-", " "))
+	}
+	return loadExplicitToken(*tf.value, *tf.file)
+}
+
+// hubFromFlags reads both tokens. The admin token stays empty with noUI.
+func hubFromFlags(mount, admin tokenFlags, noUI bool) (*hub, error) {
+	if value, file := admin.passed(); noUI && (value || file) {
+		return nil, fmt.Errorf("-no-ui turns off the admin page; leave out -admin-token and -admin-token-file")
+	}
+	token, err := mount.token()
+	if err != nil {
+		return nil, err
+	}
+	h := newHub(token)
+	if noUI {
+		return h, nil
+	}
+	h.adminToken, err = admin.token()
+	if err != nil {
+		return nil, fmt.Errorf("admin token: %w", err)
+	}
+	if h.adminToken == token {
+		return nil, fmt.Errorf("the admin token must differ from the mount token")
+	}
+	return h, nil
 }
 
 // readTokenFile reads a secret from a regular file only its user can read.

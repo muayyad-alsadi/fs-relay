@@ -23,7 +23,7 @@ The path segment after `/fs/` is the namespace: `[A-Za-z0-9_-]+`, non-empty, at 
 
 ## Token
 
-Every connection except `GET /` and the admin page carries one shared secret. The header is `Authorization: Bearer <token>`. The section "Admin page" says how a browser signs in.
+Every connection except `GET /` and the admin page carries one shared secret. The header is `Authorization: Bearer <token>`. The admin page has its own secret; see "Admin page".
 
 Omit `-token` and `-token-file` and the server prints a secret on its standard error, then uses it. Pass `-token` and that value is the secret when it meets the rule. A value that is too short, or that uses another character, stops the process before it listens. `fs-relay-bind` takes the same flags and sends the secret. It does not invent one. An empty pair on the mount stops it with `pass -token or -token-file`.
 
@@ -177,7 +177,9 @@ flowchart TD
 
 ## Admin page
 
-`GET /ui/` is a page for a person: connected mounts, namespaces, and files. The page, its script, and its style are public and hold no data. The calls behind it are under `/ui/api/`. The router does not serve it.
+`GET /ui/` is a page for a person: connected mounts, namespaces, and files. The page, its script, and its style are public and hold no data. The calls behind it are under `/ui/api/`. The router does not serve it. `-no-ui` turns it off, and `/ui/` is then 404.
+
+The page has its own secret, the admin token. `-admin-token` and `-admin-token-file` follow the rules of `-token` and `-token-file`. Without them the server makes one and prints it on its standard error as `fs-relay: admin token <value>`. The two secrets must differ. The admin token does not open `/fs`, `/ws`, `/raw`, or `/http`, and the mount token does not open the page. `-no-ui` with an admin token flag stops the process.
 
 | Route | Result |
 |---|---|
@@ -188,7 +190,7 @@ flowchart TD
 | `GET /ui/api/file?ns=&path=` | the file as an attachment, with the ranges of `/http/`; `HEAD` works too |
 | `PUT /ui/api/file?ns=&dir=&name=&replace=` | 201 when the body is stored under that name |
 
-- Session: a call under `/ui/api/` needs the session cookie or the `Authorization` header; without one it is 401. The cookie is `<expiry>.<signature>`. The expiry is Unix seconds, 12 hours after sign-in. The signature is HMAC-SHA256 of `ui-session:<expiry>`, keyed by the secret, so a mount's signature is never a session. The server keeps no session. A sign-out clears the cookie in that browser only. A new secret ends every session.
+- Session: a call under `/ui/api/` needs the session cookie, or the admin token in the `Authorization` header; without one it is 401. The cookie is `<expiry>.<signature>`. The expiry is Unix seconds, 12 hours after sign-in. The signature is HMAC-SHA256 of `ui-session:<expiry>`, keyed by the admin token, so a mount's signature is never a session. The server keeps no session. A sign-out clears the cookie in that browser only. A new admin token ends every session, so a server that makes one at each start signs everyone out at a restart.
 - Cookie scope: `HttpOnly`, `SameSite=Strict`, `Path=/ui`, and `Secure` when the request came over TLS or has `X-Forwarded-Proto: https`. It does not open `/fs`, `/ws`, `/raw`, or `/http`.
 - Other sites: a `POST` or `PUT` that a browser sends from another origin is 403. A proxy in front must keep the `Host` header.
 - Mounts: a mount is shown by its uuid and its transport, `ws` or `join`. The signature is never sent, because uuid and signature together are the mount's identity. A mount in its 8 s hold is not listed.

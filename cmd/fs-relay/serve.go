@@ -22,7 +22,7 @@ func handler(tree *local.Tree, h *hub) (http.Handler, *rawSet) {
 	set := newRawSet()
 	min, max := rawLimits(tree)
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", serveRoot)
+	mux.HandleFunc("GET /{$}", serveRoot(h.adminToken != ""))
 	mux.HandleFunc("POST /fs/{ns}", func(w http.ResponseWriter, r *http.Request) {
 		serve(h, tree, w, r)
 	})

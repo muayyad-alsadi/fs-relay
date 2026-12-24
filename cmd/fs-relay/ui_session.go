@@ -15,8 +15,9 @@ const (
 	uiLoginBody = 8 << 10
 )
 
-// uiAuth signs a browser in. The cookie is "<expiry>.<signature>", so the
-// server keeps no session, and a new token ends every session.
+// uiAuth signs a browser in with the admin token. The cookie is
+// "<expiry>.<signature>", so the server keeps no session, and a new admin
+// token ends every session.
 type uiAuth struct {
 	token string
 	now   func() time.Time
@@ -41,7 +42,8 @@ func (a uiAuth) signedIn(r *http.Request) bool {
 	return a.now().Unix() < expiry
 }
 
-// protect lets a signed-in browser in. Any other request needs the token.
+// protect lets a signed-in browser in. Any other request needs the admin
+// token as a bearer token.
 func (a uiAuth) protect(next http.Handler) http.Handler {
 	withHeader := withToken(a.token, next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

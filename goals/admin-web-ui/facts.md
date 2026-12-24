@@ -60,7 +60,7 @@ func (h *hub) snapshot() map[string][]clientInfo
 | Route | Auth | Result |
 |---|---|---|
 | `GET /ui/`, `/ui/app.js`, `/ui/app.css` | none; no data in them | The page |
-| `POST /ui/login` | token in the body | `204` and the cookie, or `401` |
+| `POST /ui/login` | admin token in the body | `204` and the cookie, or `401` |
 | `POST /ui/logout` | none | `204`; clears the cookie |
 | `GET /ui/api/namespaces` | cookie or bearer | Names, with the connected mounts of each |
 | `GET /ui/api/list?ns=&dir=&after=` | cookie or bearer | One page of `DirItem`, with a `next` link |
@@ -74,7 +74,7 @@ func (h *hub) snapshot() map[string][]clientInfo
 3. The temporary file has a random name with the prefix `.fs-relay-upload-`, is created with `O_EXCL`, and is removed on each failure. A mount can see it during the upload. A server crash can leave it behind; say so in `SPEC.md`.
 4. The publish step follows the rules of `rename`. A new file gets mode 0644 less the umask. A replaced file keeps its permission bits.
 5. A target name that is a directory is refused. With `replace`, a target that is a link is replaced as a link; the server does not write through it.
-6. The cookie value is an expiry time and an HMAC under the token with its own prefix, so a client signature is never a valid cookie. A server restart with the same token keeps the session. A new token ends it.
+6. The cookie value is an expiry time and an HMAC under the admin token with its own prefix, so a client signature is never a valid cookie. A server restart with the same admin token keeps the session. A new one ends it.
 7. The cookie has `Secure` when the request came over TLS or has `X-Forwarded-Proto: https`.
 8. The page sends a `Content-Security-Policy` with `default-src 'self'` and `frame-ancestors 'none'`. Scripts put file names in the page with `textContent` only.
 9. A file name that is not valid UTF-8 does not survive JSON. The listing gives a percent-encoded link from the server for each file, so the download still works.

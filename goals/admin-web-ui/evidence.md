@@ -24,7 +24,7 @@ Lint also lists two new functions with 6 parameters (its bar is 5): `WriteFileRe
 | HTTPFSRange/1024KiB | 1549114 ns/op | 1409430 ns/op |
 | RawRead | 503365 ns/op | 400422 ns/op |
 
-The runs before the change were noisy. Read the table as "no loss", not as a gain.
+The benchmarks ran on the first version. The admin token change does not touch these routes. The runs before the change were noisy. Read the table as "no loss", not as a gain.
 
 ## Acceptance Criteria
 
@@ -43,12 +43,13 @@ The runs before the change were noisy. Read the table as "no loss", not as a gai
 | A11 | Two real mounts, below | run on Linux, pass |
 | A12 | `SPEC.md`, `ROADMAP.md`, `README.md`, `docs/changelog.d/admin-web-ui.md` | done |
 | A13 | The commands above | pass |
+| A14 | `TestHubFromFlags`, `TestNoUI`, and the real binary: default, `-no-ui`, equal tokens | pass |
 
 ## Browser and Mount Run (A10, A11)
 
 A script drove Chrome against a real server with two real mounts of one namespace, one over the websocket and one with `-post`. The script is not in the repo. 31 of 31 checks passed:
 
-- Sign-in: a wrong token is refused; sign-in works by keyboard; a script in the page cannot read the token; after sign-out the session is gone.
+- Sign-in: the mount token is refused; sign-in works by keyboard; a script in the page cannot read the token; after sign-out the session is gone.
 - Mounts: both are listed, as WebSocket and POST.
 - Browsing: down, up, the back button, an empty directory, a change of namespace, and 1,005 files over two pages.
 - A file name that holds an `<img onerror>` tag shows as text and runs nothing.
@@ -68,7 +69,7 @@ The first run found one fault: the content policy blocked the empty page icon. I
 
 ## Open for Review
 
-D1 (cookie sign-in) and D2 (on by default) are the proposed defaults. The user has not confirmed them.
+The user answered D1 (a separate admin token, kept in a cookie) and D2 (on by default, `-no-ui` turns it off) on 2026-12-25. Both are built. The code has no independent review yet.
 
 ## Memory Writes
 

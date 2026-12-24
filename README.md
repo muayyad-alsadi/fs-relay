@@ -107,9 +107,11 @@ SELECT max(column_a) FROM 'http://127.0.0.1:8080/http/demo/file.parquet';
 
 ### Admin page
 
-Open `http://127.0.0.1:8080/ui/` in a browser and sign in with the server's token. The page shows which mounts are connected to each namespace. It also lets you browse the files, download one, or upload one into the open directory. An upload reaches every connected mount at once, with no remount. If the name already exists, the page asks before it replaces the file.
+Open `http://127.0.0.1:8080/ui/` in a browser and sign in with the admin token. This is a second secret, not the one that mounts use. The server prints it at each start as `fs-relay: admin token ...`. To keep the same one, put it in a file as above and pass `-admin-token-file`. To turn the page off, pass `-no-ui`.
 
-You stay signed in for 12 hours. Anyone with the token can read and write every namespace here, the same as with a mount, and can also see the names of all namespaces. On a network you do not trust, put a TLS proxy such as Caddy or nginx in front, so that the token does not travel in clear text. The proxy must pass on the original `Host` header.
+The page shows which mounts are connected to each namespace. It also lets you browse the files, download one, or upload one into the open directory. An upload reaches every connected mount at once, with no remount. If the name already exists, the page asks before it replaces the file.
+
+You stay signed in for 12 hours, or until the admin token changes. Anyone with the admin token can see, read, and write every namespace. On a network you do not trust, put a TLS proxy such as Caddy or nginx in front, so that the token does not travel in clear text. The proxy must pass on the original `Host` header.
 
 ### Flags and subcommands
 
@@ -119,6 +121,9 @@ You stay signed in for 12 hours. Anyone with the token can read and write every 
 | `fs-relay` | `-data` | `data` | Directory holding one subfolder per namespace |
 | `fs-relay` | `-token-file` | | Read shared secret from a mode-0600 file (recommended) |
 | `fs-relay` | `-token` | random on stderr | Pass secret on command line (visible in `ps aux`) |
+| `fs-relay` | `-admin-token-file` | | Read the admin page's secret from a mode-0600 file (recommended) |
+| `fs-relay` | `-admin-token` | random on stderr | Pass the admin page's secret on command line (visible in `ps aux`) |
+| `fs-relay` | `-no-ui` | `false` | Turn off the admin page |
 | `fs-relay` | `-force-multi-serve` | `false` | Serve a `-data` directory already locked by another `fs-relay` |
 | `fs-relay` | `router` | | Run a read-only reverse proxy across multiple `-backend` `fs-relay` servers |
 | `fs-relay-bind` | `-url` | `http://127.0.0.1:8080` | Server URL (the `http` scheme is added when none is given) |

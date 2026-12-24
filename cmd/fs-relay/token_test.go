@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"flag"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -60,6 +61,55 @@ func TestRejectToken(t *testing.T) {
 	if err != nil || got != "long-enough" {
 		t.Fatalf("%q %v", got, err)
 	}
+}
+
+func TestHubFromFlags(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "admin")
+	if err := os.WriteFile(file, []byte("from-file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, args, admin, wantErr string
+	}{
+		{name: "given", args: "-token mount-tok -admin-token admin-tok", admin: "admin-tok"},
+		{name: "from file", args: "-token mount-tok -admin-token-file " + file, admin: "from-file"},
+		{name: "off", args: "-token mount-tok -no-ui"},
+		{name: "off with a token", args: "-token mount-tok -no-ui -admin-token admin-tok", wantErr: "-no-ui turns off"},
+		{name: "off with a file", args: "-token mount-tok -no-ui -admin-token-file " + file, wantErr: "-no-ui turns off"},
+		{name: "same token", args: "-token mount-tok -admin-token mount-tok", wantErr: "must differ"},
+		{name: "both sources", args: "-token mount-tok -admin-token admin-tok -admin-token-file " + file, wantErr: "not both"},
+		{name: "empty", args: "-token mount-tok -admin-token=", wantErr: "pass a value for -admin-token"},
+		{name: "short", args: "-token mount-tok -admin-token abc", wantErr: "admin token: "},
+		{name: "empty mount token", args: "-token= -no-ui", wantErr: "pass a value for -token"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, err := parseHub(t, tc.args)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("got %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || h.token != "mount-tok" || h.adminToken != tc.admin {
+				t.Fatalf("got %+v %v", h, err)
+			}
+		})
+	}
+	h, err := parseHub(t, "")
+	if err != nil || wire.CheckToken(h.token) != nil || wire.CheckToken(h.adminToken) != nil || h.token == h.adminToken {
+		t.Fatalf("made %+v %v", h, err)
+	}
+}
+
+func parseHub(t *testing.T, args string) (*hub, error) {
+	t.Helper()
+	set := flag.NewFlagSet("fs-relay", flag.ContinueOnError)
+	mount, admin := newTokenFlags(set, "token", "x"), newTokenFlags(set, "admin-token", "x")
+	noUI := set.Bool("no-ui", false, "")
+	if err := set.Parse(strings.Fields(args)); err != nil {
+		t.Fatal(err)
+	}
+	return hubFromFlags(mount, admin, *noUI)
 }
 
 func TestTokenGate(t *testing.T) {

@@ -87,14 +87,24 @@ const landingPage = `<!DOCTYPE html>
 </html>
 `
 
-func serveRoot(w http.ResponseWriter, r *http.Request) {
-	if preferJSON(r.Header.Get("Accept")) {
-		writeHealth(w, time.Now().UTC())
-		return
+// uiLinkLine is the part of the landing page that is left out with -no-ui.
+const uiLinkLine = `  <p><a href="/ui/">Open the admin page</a></p>
+`
+
+func serveRoot(ui bool) http.HandlerFunc {
+	page := landingPage
+	if !ui {
+		page = strings.Replace(page, uiLinkLine, "", 1)
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(landingPage))
+	return func(w http.ResponseWriter, r *http.Request) {
+		if preferJSON(r.Header.Get("Accept")) {
+			writeHealth(w, time.Now().UTC())
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(page))
+	}
 }
 
 func writeHealth(w http.ResponseWriter, now time.Time) {

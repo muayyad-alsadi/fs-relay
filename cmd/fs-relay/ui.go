@@ -61,8 +61,12 @@ type uiListing struct {
 }
 
 // withUI sends /ui to the admin page and leaves every other path to next.
+// Without an admin token there is no page, and /ui is not found.
 func withUI(h *hub, tree *local.Tree, now func() time.Time, next http.Handler) http.Handler {
-	ui := newUIHandler(h, tree, now)
+	ui := http.NotFoundHandler()
+	if h.adminToken != "" {
+		ui = newUIHandler(h, tree, now)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/ui" || strings.HasPrefix(r.URL.Path, "/ui/") {
 			ui.ServeHTTP(w, r)
@@ -74,7 +78,7 @@ func withUI(h *hub, tree *local.Tree, now func() time.Time, next http.Handler) h
 
 func newUIHandler(h *hub, tree *local.Tree, now func() time.Time) http.Handler {
 	u := &adminUI{hub: h, tree: tree}
-	auth := uiAuth{token: h.token, now: now}
+	auth := uiAuth{token: h.adminToken, now: now}
 	api := http.NewServeMux()
 	api.HandleFunc("GET /ui/api/namespaces", u.namespaces)
 	api.HandleFunc("GET /ui/api/list", u.list)

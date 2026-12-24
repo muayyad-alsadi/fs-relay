@@ -24,6 +24,8 @@ type hub struct {
 	token   string
 	tree    *local.Tree
 	events  uint64
+	// adminToken opens the admin page. The page is off when it is empty.
+	adminToken string
 }
 
 type room struct {

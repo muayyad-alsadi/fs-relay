@@ -2,7 +2,7 @@
 
 ## Goal Description
 
-Add a web page to the `fs-relay` server (Issue 48, `ROADMAP.md`, Option 1 of Discussion 41). An admin signs in with the server token. The page then:
+Add a web page to the `fs-relay` server (Issue 48, `ROADMAP.md`, Option 1 of Discussion 41). An admin signs in with the admin token. The page then:
 
 1. **Shows connected mounts**: each namespace, with its connected mounts and how each one connects (`ws` or `join`).
 2. **Lists namespaces**: a drop-down of the directories under `-data`.
@@ -25,12 +25,12 @@ The page is part of the one `fs-relay` binary. It uses no JavaScript or CSS fram
 
 ## Decisions to Confirm Before Dispatch
 
-D1 and D2 change what the user sees or trusts. The user was asked on 2026-12-25 and then started the goal without an answer to them. The work uses the default proposals. They are not a decision by the user; review them in the PR.
+D1 and D2 change what the user sees or trusts. The user answered on 2026-12-25, after the first version was done with the defaults. The rows below hold the user's answers.
 
 | # | Decision | Default Proposal | Reason |
 |---|----------|------------------|--------|
-| D1 | Browser sign-in | A sign-in form takes the token once. The server answers with a signed cookie: `HttpOnly`, `SameSite=Strict`, `Path=/ui`, 12 h life. The cookie never holds the token | A browser cannot send the `Authorization` header when it opens a page or a download link. The other choice, a token in page storage, lets a script read the token and makes a large download pass through page memory |
-| D2 | On or off by default | On, at `/ui/` | The token already gives full read and write access to each namespace whose name you know. New: the page also lists the namespace names. The other choice is a `-ui` flag |
+| D1 | Browser sign-in | **User**: a second token for the admin, made the same way as the mount token (`-admin-token`, `-admin-token-file`, or printed), then kept in a cookie or local storage. Built with a cookie: a sign-in form takes the admin token once. The server answers with a signed cookie: `HttpOnly`, `SameSite=Strict`, `Path=/ui`, 12 h life. The cookie never holds the token | A browser cannot send the `Authorization` header when it opens a page or a download link. The other choice, a token in page storage, lets a script read the token and makes a large download pass through page memory |
+| D2 | On or off by default | **User**: on, at `/ui/`, unless `-no-ui` is passed | The page has its own token, so a mount's token does not open it |
 | D3 | Upload over an existing file | Refuse with `409`. The page then asks, and sends `replace=1` | An accidental overwrite cannot be undone |
 | D4 | Upload format | `PUT` with the raw file as the body; `dir` and `name` in the query | The issue allows `PUT` or multipart. `PUT` streams with no form parser. The query keeps `..` away from the path cleaning in `http.ServeMux` |
 | D5 | Client ID on the page | Show only the UUID part, before the `.` | The full `<uuid>.<signature>` proves a mount's identity for locks and `/raw`. It MUST NOT leave the server through this page |
@@ -57,6 +57,9 @@ D1 and D2 change what the user sees or trusts. The user was asked on 2026-12-25 
 - cmd/fs-relay/ui.go
 - cmd/fs-relay/ui_session.go
 - cmd/fs-relay/ui_test.go
+- cmd/fs-relay/main.go
+- cmd/fs-relay/cli.go
+- cmd/fs-relay/token.go
 - cmd/fs-relay/httpfs_test.go
 - cmd/fs-relay/token_test.go
 - cmd/fs-relay/ui/index.html
@@ -65,6 +68,7 @@ D1 and D2 change what the user sees or trusts. The user was asked on 2026-12-25 
 - SPEC.md
 - ROADMAP.md
 - README.md
+- docs/howto-macos.md
 - docs/changelog.d/admin-web-ui.md
 
 Added during the work, because `just lint` refuses duplicate code: `internal/local/path.go` (one shared way to open a directory without a symlink), `httpfs_test.go`, and `token_test.go` (one shared request helper).
@@ -80,11 +84,12 @@ Added during the work, because `just lint` refuses duplicate code: `internal/loc
 | A5 | A slow upload does not block other calls on the server | T1 | Test: hold the upload body open, then finish a `mkdir` through `Tree.Call` |
 | A6 | After an upload, a `join` and a `ws` subscriber each get one eviction with the parent inode and the name. A directory that no mount has seen sends none and is not an error | T1, T4 | Tests in `cmd/fs-relay/ui_test.go` |
 | A7 | The client list shows the UUID and the transport of each live mount, and no signature | T2 | Test: the reply does not contain the signed ID |
-| A8 | With no cookie, a forged cookie, or an expired cookie, each `/ui/api/` route answers `401`. A cross-site `PUT` or `POST` answers `403`. The cookie does not open `/fs`, `/ws`, `/raw`, or `/http` | T3 | Table test in `cmd/fs-relay/ui_test.go` |
+| A8 | With no cookie, a forged cookie, or an expired cookie, each `/ui/api/` route answers `401`. A cross-site `PUT` or `POST` answers `403`. The cookie and the admin token do not open `/fs`, `/ws`, `/raw`, or `/http`, and the mount token does not open the page | T3 | Table test in `cmd/fs-relay/ui_test.go` |
 | A9 | A download has `Content-Disposition: attachment` and `nosniff`, supports ranges, and refuses directories and escapes. An uploaded HTML file does not run in the page's origin | T4 | Header and rejection tests |
 | A10 | The page works in a browser: sign in, pick a namespace, go down and up, download, upload, overwrite prompt, sign out. A file name with HTML in it shows as text | T5 | Manual check, recorded in `evidence.md` as run or not run |
 | A11 | A real mount sees an uploaded file, and the new bytes of a replaced file, with no remount | T5 | README smoke checklist, recorded as run or not run |
 | A12 | `SPEC.md`, `ROADMAP.md`, `README.md`, and the changelog fragment describe the page | T6 | Doc review |
+| A14 | `-admin-token`, `-admin-token-file`, a printed admin token, and `-no-ui` work; equal tokens and mixed flags are refused | T3 | `TestHubFromFlags`, `TestNoUI` |
 | A13 | `just verify`, `just lint`, and `just complexity` on both packages pass | T7 | Exit 0 |
 
 ## References
