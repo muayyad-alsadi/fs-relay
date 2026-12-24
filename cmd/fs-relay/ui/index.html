@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fs-relay admin</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="app.css">
+<script src="app.js" type="module"></script>
+</head>
+<body>
+<main id="signin" hidden>
+  <h1>fs-relay</h1>
+  <form id="signin-form">
+    <label for="token">Server token</label>
+    <input id="token" type="password" autocomplete="current-password" required>
+    <button>Sign in</button>
+  </form>
+  <p id="signin-note" class="note" role="alert"></p>
+</main>
+
+<div id="admin" hidden>
+  <header>
+    <h1>fs-relay</h1>
+    <label>Namespace <select id="namespace"></select></label>
+    <button id="signout" class="quiet">Sign out</button>
+  </header>
+
+  <main>
+    <section aria-labelledby="mounts-title">
+      <h2 id="mounts-title">Connected mounts</h2>
+      <p id="mounts-none" class="soft">No mount is connected to this namespace.</p>
+      <ul id="mounts"></ul>
+    </section>
+
+    <section aria-labelledby="files-title">
+      <h2 id="files-title">Files</h2>
+      <div class="bar">
+        <nav id="crumbs" aria-label="Directory"></nav>
+        <button id="up" class="quiet">Up</button>
+        <button id="pick">Upload a file</button>
+        <input id="file" type="file" hidden>
+      </div>
+      <p id="progress" hidden><progress id="progress-bar" max="1"></progress> <span id="progress-text"></span></p>
+      <p id="note" class="note" role="status"></p>
+      <table>
+        <thead><tr><th scope="col">Name</th><th scope="col" class="num">Size</th><th scope="col" class="time">Changed</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <p id="empty" class="soft" hidden>This directory is empty.</p>
+      <button id="more" class="quiet" hidden>Show more</button>
+    </section>
+  </main>
+</div>
+
+<dialog id="replace" aria-labelledby="replace-text">
+  <form method="dialog">
+    <p id="replace-text"></p>
+    <div class="bar">
+      <button value="no" class="quiet">Keep the old file</button>
+      <button value="yes">Replace it</button>
+    </div>
+  </form>
+</dialog>
+<noscript><p class="note">This page needs JavaScript.</p></noscript>
+</body>
+</html>

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -150,15 +149,7 @@ func postAs(t *testing.T, base string, body []byte, token string) gateReply {
 	if token != "" {
 		req.Header.Set(wire.TokenHeader, wire.TokenScheme+" "+token)
 	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
+	resp, raw := doRequest(t, req)
 	var msg struct {
 		Error wire.Error `json:"error"`
 	}

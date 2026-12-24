@@ -105,6 +105,12 @@ CREATE SECRET s1 (TYPE HTTP, BEARER_TOKEN 'local-demo');
 SELECT max(column_a) FROM 'http://127.0.0.1:8080/http/demo/file.parquet';
 ```
 
+### Admin page
+
+Open `http://127.0.0.1:8080/ui/` in a browser and sign in with the server's token. The page shows which mounts are connected to each namespace. It also lets you browse the files, download one, or upload one into the open directory. An upload reaches every connected mount at once, with no remount. If the name already exists, the page asks before it replaces the file.
+
+You stay signed in for 12 hours. Anyone with the token can read and write every namespace here, the same as with a mount, and can also see the names of all namespaces. On a network you do not trust, put a TLS proxy such as Caddy or nginx in front, so that the token does not travel in clear text. The proxy must pass on the original `Host` header.
+
 ### Flags and subcommands
 
 | Binary | Flag / Subcommand | Default | Purpose |
@@ -195,6 +201,8 @@ sqlite3 /mnt/fs-relay/app.db "PRAGMA journal_mode=DELETE; CREATE TABLE IF NOT EX
 ```
 
 A lock is advisory: a process that opens the files under `data/` directly is outside the table.
+
+For the admin page, keep one name mounted and open `/ui/`. The mount is in the list. Read a file on the mount, then replace that file from the page: the mount reads the new bytes. Upload a new name, and `ls` on the mount shows it.
 
 On a Mac, the same checks apply with these additions. Each needs a Mac with macFUSE and none has been run yet.
 

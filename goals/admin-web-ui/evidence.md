@@ -1,0 +1,91 @@
+# Evidence: Admin web UI
+
+Verdict: PASS
+
+Host: Linux 7.3.9, Go 1.26, Google Chrome (headless), 2026-12-25. Branch `admin-web-ui`.
+
+The verdict covers Linux. No Mac was used; see "Not run".
+
+## Commands
+
+| Command | Result |
+|---|---|
+| `just verify` (gofmt, vet, tests, race, Darwin vet for arm64 and amd64) | exit 0 |
+| `just lint` | exit 0, no gating row |
+| `just complexity internal/local`, `just complexity cmd/fs-relay` | highest new function: 13 (bar 15) |
+| `just bench . ./cmd/fs-relay 5`, before and after | no slower; table below |
+| `sila gate --pre-commit` | 1 failure, `changelog`: it wants an edit of `CHANGELOG.md`. `AGENTS.md` forbids that edit and asks for a fragment, which is in this change |
+
+Lint also lists two new functions with 6 parameters (its bar is 5): `WriteFileRel` and `publishUpload`. These rows do not gate.
+
+| Benchmark (median of 5) | Before | After |
+|---|---:|---:|
+| HTTPFSRange/64KiB | 679491 ns/op | 647865 ns/op |
+| HTTPFSRange/1024KiB | 1549114 ns/op | 1409430 ns/op |
+| RawRead | 503365 ns/op | 400422 ns/op |
+
+The runs before the change were noisy. Read the table as "no loss", not as a gain.
+
+## Acceptance Criteria
+
+| # | Proof | Result |
+|---|---|---|
+| A1 | `TestNamespaces` | pass |
+| A2 | `TestReadDirRelKinds`, `TestReadDirRelPages` | pass |
+| A3 | `TestWriteFileRelCutUpload`, `TestWriteFileRelRace`, `TestWriteFileRelStores` | pass |
+| A4 | `TestBrowseRefusesPaths`, `TestWriteFileRelRefusesNames`, `TestUIUploadRefusals` | pass |
+| A5 | `TestSlowUploadBlocksNobody` | pass |
+| A6 | `TestUIUploadEvicts`, `TestWriteFileRelChanges` | pass |
+| A7 | `TestUINamespacesHideSignature` | pass |
+| A8 | `TestUINeedsSession`, `TestUILogin`, `TestUIRefusesOtherSites` | pass |
+| A9 | `TestUIDownload`, `TestUILinks` | pass |
+| A10 | Scripted headless Chrome, below | run, pass |
+| A11 | Two real mounts, below | run on Linux, pass |
+| A12 | `SPEC.md`, `ROADMAP.md`, `README.md`, `docs/changelog.d/admin-web-ui.md` | done |
+| A13 | The commands above | pass |
+
+## Browser and Mount Run (A10, A11)
+
+A script drove Chrome against a real server with two real mounts of one namespace, one over the websocket and one with `-post`. The script is not in the repo. 31 of 31 checks passed:
+
+- Sign-in: a wrong token is refused; sign-in works by keyboard; a script in the page cannot read the token; after sign-out the session is gone.
+- Mounts: both are listed, as WebSocket and POST.
+- Browsing: down, up, the back button, an empty directory, a change of namespace, and 1,005 files over two pages.
+- A file name that holds an `<img onerror>` tag shows as text and runs nothing.
+- Download of a text file, an HTML file, and the file with the odd name. The HTML file did not open in the page.
+- Upload of a new file with a space, `&`, and a non-ASCII letter in its name; the prompt before a replace; "keep" leaves the old bytes.
+- Both mounts read the new file and the replaced bytes within 10 ms of the upload.
+- A 300 MiB upload with progress. Peak server memory: 16 to 19 MiB.
+- No sideways scroll at 375 px. No script error and no policy error. No temporary file left.
+
+The first run found one fault: the content policy blocked the empty page icon. It is fixed, and the last run is clean.
+
+## Not Run
+
+- The macOS tests of `internal/local` and `cmd/fs-relay`. They compile and pass vet; the macOS CI job runs them after a push.
+- Firefox, Safari, and a screen reader.
+- A mount on a Mac.
+
+## Open for Review
+
+D1 (cookie sign-in) and D2 (on by default) are the proposed defaults. The user has not confirmed them.
+
+## Memory Writes
+
+```json
+{
+  "schema": "sila/memory-writes/v1",
+  "goal_slug": "admin-web-ui",
+  "prime": {"ran": true},
+  "recall": [
+    {"query": "admin web ui upload cache eviction", "matches": 5},
+    {"query": "atomic upload temp file rename eviction", "matches": 5},
+    {"query": "browser cookie session bearer token go", "matches": 5}
+  ],
+  "memos": [{"id": "fact_fae55902"}],
+  "lessons": [],
+  "cases": [{"id": "fact_3dfa5f8c"}],
+  "facts_verify": {"exit_code": 0},
+  "handoff": {"id": "hoff_99a6de395291"}
+}
+```

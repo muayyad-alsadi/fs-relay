@@ -68,6 +68,7 @@ const landingPage = `<!DOCTYPE html>
     line-height: 1.45;
     color: #f0d7c4;
   }
+  a { color: #f2a673; text-underline-offset: 3px; }
   :focus-visible { outline: 2px solid #e07a3d; outline-offset: 3px; }
   @keyframes rule { from { transform: scaleX(0); } to { transform: scaleX(1); } }
   @media (prefers-reduced-motion: reduce) {
@@ -80,6 +81,7 @@ const landingPage = `<!DOCTYPE html>
   <h1>Welcome to fs-relay server</h1>
   <p>A fast network filesystem. Mount it with fs-relay-bind.</p>
   <p>Pass the server's token to the mount with -token.</p>
+  <p><a href="/ui/">Open the admin page</a></p>
 </main>
 </body>
 </html>

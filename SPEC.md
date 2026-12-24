@@ -23,7 +23,7 @@ The path segment after `/fs/` is the namespace: `[A-Za-z0-9_-]+`, non-empty, at 
 
 ## Token
 
-Every connection except `GET /` carries one shared secret. The header is `Authorization: Bearer <token>`. The secret is at least 8 characters from `[A-Za-z0-9_-]`. Capitals are distinct. That alphabet needs no encoding in a header or a URL. The server does not write the secret into a response, a client id, or a URL.
+Every connection except `GET /` and the admin page carries one shared secret. The header is `Authorization: Bearer <token>`. The section "Admin page" says how a browser signs in.
 
 Omit `-token` and `-token-file` and the server prints a secret on its standard error, then uses it. Pass `-token` and that value is the secret when it meets the rule. A value that is too short, or that uses another character, stops the process before it listens. `fs-relay-bind` takes the same flags and sends the secret. It does not invent one. An empty pair on the mount stops it with `pass -token or -token-file`.
 
@@ -174,6 +174,30 @@ flowchart TD
 
 - Confinement: `internal/local` validates the namespace, rejects empty or climbing paths, opens the file through an OS root handle (`os.OpenRoot`) with `O_NONBLOCK`, and requires a regular file. Relative symlinks inside `data/<namespace>/` are followed; symlinks or paths that escape the namespace, or non-regular files such as FIFOs, return HTTP 400. A directory target, missing file, or missing namespace returns HTTP 404. Permission errors return HTTP 403.
 - Headers and streaming: responses set a strong `ETag` from device, inode, size, modification time, and status-change time (`ctime`), `Cache-Control: private, no-cache`, and `Content-Type` (falling back to `application/octet-stream` when the extension is unknown so `.parquet` skips 512-byte content sniffing). `http.ServeContent` handles `Accept-Ranges: bytes`, single and multi-range `206 Partial Content`, `416 Range Not Satisfiable`, `If-None-Match` (`304`), and `If-Range` on the unwrapped response writer (`sendfile(2)` on Linux).
+
+## Admin page
+
+`GET /ui/` is a page for a person: connected mounts, namespaces, and files. The page, its script, and its style are public and hold no data. The calls behind it are under `/ui/api/`. The router does not serve it.
+
+| Route | Result |
+|---|---|
+| `POST /ui/login`, body `{"token":"..."}` | 204 and the session cookie, or 401 |
+| `POST /ui/logout` | 204; the browser drops the cookie |
+| `GET /ui/api/namespaces` | each namespace with its connected mounts |
+| `GET /ui/api/list?ns=&dir=&after=` | one page of a directory, at most 1,000 names |
+| `GET /ui/api/file?ns=&path=` | the file as an attachment, with the ranges of `/http/`; `HEAD` works too |
+| `PUT /ui/api/file?ns=&dir=&name=&replace=` | 201 when the body is stored under that name |
+
+- Session: a call under `/ui/api/` needs the session cookie or the `Authorization` header; without one it is 401. The cookie is `<expiry>.<signature>`. The expiry is Unix seconds, 12 hours after sign-in. The signature is HMAC-SHA256 of `ui-session:<expiry>`, keyed by the secret, so a mount's signature is never a session. The server keeps no session. A sign-out clears the cookie in that browser only. A new secret ends every session.
+- Cookie scope: `HttpOnly`, `SameSite=Strict`, `Path=/ui`, and `Secure` when the request came over TLS or has `X-Forwarded-Proto: https`. It does not open `/fs`, `/ws`, `/raw`, or `/http`.
+- Other sites: a `POST` or `PUT` that a browser sends from another origin is 403. A proxy in front must keep the `Host` header.
+- Mounts: a mount is shown by its uuid and its transport, `ws` or `join`. The signature is never sent, because uuid and signature together are the mount's identity. A mount in its 8 s hold is not listed.
+- Namespaces: the directories under the data root whose name fits the namespace grammar. A link is not one.
+- Listing: sorted by name in byte order. `next` links to the following page and is absent at the end. A name that is added or removed between two pages does not shift the others. The server keeps no cursor, and browsing assigns no inode. A symlink is listed but not opened. A `dir` with a symlink, `.`, `..`, or an empty name in it is refused.
+- Links: the server writes each link, because a name that is not UTF-8 does not survive JSON.
+- Upload: the bytes go to a new file `.fs-relay-upload-<random>` in the target directory. When all bytes are stored and synced, the file takes its name in one rename. A reader sees the old file or the new file, never a part. A failed upload leaves the old file as it was. A mount can see the temporary file during the upload, and a server crash can leave it behind; it is safe to delete then.
+- Upload conflicts: a name that exists is 409. `replace=1` replaces a file, or a symlink itself and not its target. A directory is always 409. A directory that was moved during the upload is 409. A new file has mode 0644 less the umask, and a replaced file keeps its permission bits. As with `rename`, the replaced file's inode is dropped.
+- Upload and mounts: the upload publishes one eviction with the parent inode and the name. A directory that no mount has seen has no inode, so there is nothing to publish.
 
 ## Envelope
 

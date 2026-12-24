@@ -1,7 +1,9 @@
 package main
 
 import (
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -35,6 +37,35 @@ type member struct {
 	ch     chan wire.Pub
 	ws     bool
 	cancel func()
+}
+
+// clientInfo is one connected mount as the admin page shows it. ID is the
+// UUID alone: with its signature it would prove the mount's identity.
+type clientInfo struct {
+	ID        string `json:"id"`
+	Transport string `json:"transport"`
+}
+
+// snapshot lists the connected mounts of each namespace, sorted by ID.
+func (h *hub) snapshot() map[string][]clientInfo {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := map[string][]clientInfo{}
+	for ns, r := range h.rooms {
+		for _, m := range r.live {
+			out[ns] = append(out[ns], m.info())
+		}
+		slices.SortFunc(out[ns], func(a, b clientInfo) int { return strings.Compare(a.ID, b.ID) })
+	}
+	return out
+}
+
+func (m *member) info() clientInfo {
+	id, _, _ := strings.Cut(m.id, ".")
+	if m.ws {
+		return clientInfo{ID: id, Transport: "ws"}
+	}
+	return clientInfo{ID: id, Transport: "join"}
 }
 
 // newHub constructs a namespace pubsub hub authenticated with token.
