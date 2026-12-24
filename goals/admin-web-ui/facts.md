@@ -90,3 +90,5 @@ func (h *hub) snapshot() map[string][]clientInfo
 
 ## Git Pin Points
 - goal claimed: `3720fc4`
+- goal first verification passed: `d2197ff`
+- goal last verification passed: `d2197ff`

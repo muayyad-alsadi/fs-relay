@@ -1,0 +1,24 @@
+{
+  "goal_slug": "admin-web-ui",
+  "certified_at": "2026-12-24T23:47:43.186370674Z",
+  "certified_by": "self",
+  "self_certified": true,
+  "self_certify_reason": "No independent reviewer yet: the author certifies from just verify, just lint, and a scripted browser run with two real mounts. D1 and D2 and the code still need the user's review in the PR.",
+  "evidence_file": "goals/admin-web-ui/evidence.md",
+  "note": "certified from review document: evidence.md",
+  "verified": true,
+  "evidence_kind": "review_document",
+  "commit_sha": "d2197ffa42014fa60a8a9e717b945adeb264108a",
+  "memory_required": true,
+  "memory_verified": true,
+  "memory": {
+    "required": true,
+    "status": "verified",
+    "prime": true,
+    "recall": true,
+    "writes": true,
+    "facts": true,
+    "handoff": true,
+    "verified": true
+  }
+}
