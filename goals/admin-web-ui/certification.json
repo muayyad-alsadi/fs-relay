@@ -1,14 +1,14 @@
 {
   "goal_slug": "admin-web-ui",
-  "certified_at": "2026-12-24T23:47:43.186370674Z",
+  "certified_at": "2026-12-24T23:57:16.678862736Z",
   "certified_by": "self",
   "self_certified": true,
-  "self_certify_reason": "No independent reviewer yet: the author certifies from just verify, just lint, and a scripted browser run with two real mounts. D1 and D2 and the code still need the user's review in the PR.",
+  "self_certify_reason": "No independent reviewer yet: the author certifies from just check, race, check-darwin, lint, and a scripted browser run with two real mounts. The user decided D1 and D2; the code still needs review in the PR.",
   "evidence_file": "goals/admin-web-ui/evidence.md",
   "note": "certified from review document: evidence.md",
   "verified": true,
   "evidence_kind": "review_document",
-  "commit_sha": "d2197ffa42014fa60a8a9e717b945adeb264108a",
+  "commit_sha": "8bba8f2975a45c907068e04342167555690b01a7",
   "memory_required": true,
   "memory_verified": true,
   "memory": {

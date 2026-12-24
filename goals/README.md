@@ -58,4 +58,4 @@ This index tracks all goal packages under `goals/`, their execution mode (Indepe
 | [`duckdb-httpfs`](duckdb-httpfs/goal.md) | `⚡ Indep` | 🚢 SHIP | unbound ○ | Git Commit | `1c8b37e` |
 | [`sila-onboarding`](sila-onboarding/goal.md) | `⚡ Indep` | 🚢 SHIP | unbound ○ | Evidence (evidence.md) | `e991617` |
 | [`sqlite-rollback-journal`](sqlite-rollback-journal/goal.md) | `🔗 Dep` | 🚢 SHIP | unbound ○ | Evidence (evidence.md) | `eb5dd86` |
-| [`admin-web-ui`](admin-web-ui/goal.md) | `🔗 Dep` | 🚢 SHIP | reviewed 📜 (L1) | Git Commit | `d2197ff` |
+| [`admin-web-ui`](admin-web-ui/goal.md) | `🔗 Dep` | 🚢 SHIP | reviewed 📜 (L1) | Git Commit | `8bba8f2` |

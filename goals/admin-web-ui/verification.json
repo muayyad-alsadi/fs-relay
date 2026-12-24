@@ -4,20 +4,25 @@
   "level": "L1",
   "outcome": "passed",
   "method": "evidence",
-  "spec_hash": "c3c92ee3dcb9cffd94c0049827d1219c664e03183e117a0ed3f41361b36393b6",
+  "spec_hash": "1300efffa5d073ad12fd9f5a08f05ce3f93972b8ca9506ce68a48560b5bdde20",
   "subject": {
     "algorithm": "sha256",
-    "hash": "faa791a8395c5c43cee2e72806a4ebb9b3dd79a3974a294430b8a66a53250e06",
+    "hash": "7b28cc57fe6776d314cbc644d42bba6d54f7bc8b9f3dcc4e66acbbf3ac0feee9",
     "paths": [
       {
         "path": "ROADMAP.md",
         "kind": "file",
-        "hash": "c9b18d36c4914578afc79e469bc9f134875ed6a24eef54f2660619cb024dbd1b"
+        "hash": "149c1ae767666cd1fd30c0491bc348cc158461ef81acb491e6dfa6bc9bc7efa8"
       },
       {
         "path": "SPEC.md",
         "kind": "file",
-        "hash": "6a80d3e4146341857b1e5828ce5bc64e689047b5a2a0adbf75217fa50986d8ff"
+        "hash": "e5683e95122a11468a3e454b54b1e7ade968374c3badb8ea4767f90df69b1846"
+      },
+      {
+        "path": "cmd/fs-relay/cli.go",
+        "kind": "file",
+        "hash": "977773cbb60b4f5881a30b3374cec8e2712ac34e2a0cd22f8169f8c28f6776ae"
       },
       {
         "path": "cmd/fs-relay/httpfs_test.go",
@@ -27,27 +32,37 @@
       {
         "path": "cmd/fs-relay/hub.go",
         "kind": "file",
-        "hash": "a082509686e14cb06afd2a6e3793708dacb862f346875cda98fa0e98296b1c9d"
+        "hash": "a32f2e8c96378b2291d67905f7fc448788a89d02a848a134a5486d9b43994873"
+      },
+      {
+        "path": "cmd/fs-relay/main.go",
+        "kind": "file",
+        "hash": "069eb0df5cded5bb5163a6202b22917ea613484949ae9f205c13093d54d7988d"
       },
       {
         "path": "cmd/fs-relay/root.go",
         "kind": "file",
-        "hash": "bb4186a3114a7fc053f0bef95c0520cf62fcf147748f68443ff5923938eabb8f"
+        "hash": "6faf353690910021df2b4908213f57ea1e457f5e0e1da2a91028078b6410b97f"
       },
       {
         "path": "cmd/fs-relay/serve.go",
         "kind": "file",
-        "hash": "d47a6941ddd519bf1ac5c15996e7c7f7fe17936d25d047d1c667ea0f97624959"
+        "hash": "8daa242e2a3d55fdccedec60f1d9671c3a68b215624e0e4f187a7fdd4d9171ff"
+      },
+      {
+        "path": "cmd/fs-relay/token.go",
+        "kind": "file",
+        "hash": "df91a4f69f87ed3ea0474cb4067647706ece741a99338f75b56a8e97f203147f"
       },
       {
         "path": "cmd/fs-relay/token_test.go",
         "kind": "file",
-        "hash": "a52b89915b89cab16e23b47a7bf911762bbf9c9765f6ccc632cd2f4bbce7970f"
+        "hash": "9c3fb841a4f0e8ad2fc0c4a267631ae64f6617500dccdc2abbadedc8e3b122f7"
       },
       {
         "path": "cmd/fs-relay/ui.go",
         "kind": "file",
-        "hash": "c3a40d6e4bcd18095e122ce70d63bc545a1c377993f3e8f342f221fe95a92e09"
+        "hash": "54df89be0f91526f74bc04972f337521300b4f1f30826f2c9fce2bd1a7ba6f20"
       },
       {
         "path": "cmd/fs-relay/ui/app.css",
@@ -57,27 +72,32 @@
       {
         "path": "cmd/fs-relay/ui/app.js",
         "kind": "file",
-        "hash": "ee96847ab618b62acb0fd4d48a50d7ec989569a7c302550092e7219fc3827f07"
+        "hash": "4d4ba4a0701e20537a887630f3daec00dbd6cd2a752ddf0c0a284f5d06ded449"
       },
       {
         "path": "cmd/fs-relay/ui/index.html",
         "kind": "file",
-        "hash": "7fd029114bc413051187258d0623e74267bd5c8c37b7b0d5c82ebd34987fc338"
+        "hash": "631577a0db930aee311691506ee313d7d3c1bc87e15f26bf9ee8fbe7513b6533"
       },
       {
         "path": "cmd/fs-relay/ui_session.go",
         "kind": "file",
-        "hash": "2d12611511254fc52ff0c215fa71f7d2db7f194e2bb5eb23a176a19710b1006e"
+        "hash": "17fce8016d0b563d2c83b32d341a25b35a3144287b4c5c33cdb819044a1a9f41"
       },
       {
         "path": "cmd/fs-relay/ui_test.go",
         "kind": "file",
-        "hash": "bdf3f5e630bafa49c9f467955b7a2720a3ea24dacbe1521c7f07596c629e832f"
+        "hash": "01395dbfaf8cedd213170fd658e7ddbb010a7620eb32a671c13b8d9fc157eaf8"
       },
       {
         "path": "docs/changelog.d/admin-web-ui.md",
         "kind": "file",
-        "hash": "1682f876a6254e4e84b9682103ae783a7f08d9c84945bffd348d977b84525532"
+        "hash": "4ec8035c0eb35b449712707470f3b1dcfbd8d875110a2e25fc7c8e435771e6d0"
+      },
+      {
+        "path": "docs/howto-macos.md",
+        "kind": "file",
+        "hash": "b082b1bae1d599646e44e2c30d4a98d0119ad1d9ea697c916c69f28777a50780"
       },
       {
         "path": "go.mod",
@@ -123,5 +143,6 @@
     "sila_version": "v1.2.8",
     "bwrap": "bubblewrap 0.13.1"
   },
-  "verified_at": "2026-12-24T23:47:43Z"
+  "previous": "3c331f09430caf4ea879b7f2e2cac98b93ddb0b47b54ec8aeaf5144fbc348165",
+  "verified_at": "2026-12-24T23:57:16Z"
 }
