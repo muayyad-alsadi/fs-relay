@@ -1,0 +1,24 @@
+{
+  "goal_slug": "admin-web-ui",
+  "certified_at": "2026-12-25T00:32:52.257127744Z",
+  "certified_by": "self",
+  "self_certified": true,
+  "self_certify_reason": "The goal's author certifies. Two reviews on PR 61 were acted on; no person has approved the code yet.",
+  "evidence_file": "goals/admin-web-ui/evidence.md",
+  "note": "certified from review document: evidence.md",
+  "verified": true,
+  "evidence_kind": "review_document",
+  "commit_sha": "30fd77ab3f666b86fe0029854c12ad7ec5ef7190",
+  "memory_required": true,
+  "memory_verified": true,
+  "memory": {
+    "required": true,
+    "status": "verified",
+    "prime": true,
+    "recall": true,
+    "writes": true,
+    "facts": true,
+    "handoff": true,
+    "verified": true
+  }
+}

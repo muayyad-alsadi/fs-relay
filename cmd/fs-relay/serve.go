@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"syscall"
+	"time"
 
 	"fs-relay/internal/local"
 	"fs-relay/internal/wire"
@@ -21,7 +22,7 @@ func handler(tree *local.Tree, h *hub) (http.Handler, *rawSet) {
 	set := newRawSet()
 	min, max := rawLimits(tree)
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", serveRoot)
+	mux.HandleFunc("GET /{$}", serveRoot(h.adminToken != ""))
 	mux.HandleFunc("POST /fs/{ns}", func(w http.ResponseWriter, r *http.Request) {
 		serve(h, tree, w, r)
 	})
@@ -34,7 +35,7 @@ func handler(tree *local.Tree, h *hub) (http.Handler, *rawSet) {
 	mux.HandleFunc("GET /http/{ns}/{path...}", func(w http.ResponseWriter, r *http.Request) {
 		serveHTTPFile(tree, w, r)
 	})
-	return withToken(h.token, mux), set
+	return withUI(h, tree, time.Now, withToken(h.token, mux)), set
 }
 
 // serve handles a FlatBuffers RPC POST or long-poll join for a namespace.

@@ -68,6 +68,7 @@ const landingPage = `<!DOCTYPE html>
     line-height: 1.45;
     color: #f0d7c4;
   }
+  a { color: #f2a673; text-underline-offset: 3px; }
   :focus-visible { outline: 2px solid #e07a3d; outline-offset: 3px; }
   @keyframes rule { from { transform: scaleX(0); } to { transform: scaleX(1); } }
   @media (prefers-reduced-motion: reduce) {
@@ -80,19 +81,30 @@ const landingPage = `<!DOCTYPE html>
   <h1>Welcome to fs-relay server</h1>
   <p>A fast network filesystem. Mount it with fs-relay-bind.</p>
   <p>Pass the server's token to the mount with -token.</p>
+  <p><a href="/ui/">Open the admin page</a></p>
 </main>
 </body>
 </html>
 `
 
-func serveRoot(w http.ResponseWriter, r *http.Request) {
-	if preferJSON(r.Header.Get("Accept")) {
-		writeHealth(w, time.Now().UTC())
-		return
+// uiLinkLine is the part of the landing page that is left out with -no-ui.
+const uiLinkLine = `  <p><a href="/ui/">Open the admin page</a></p>
+`
+
+func serveRoot(ui bool) http.HandlerFunc {
+	page := landingPage
+	if !ui {
+		page = strings.Replace(page, uiLinkLine, "", 1)
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(landingPage))
+	return func(w http.ResponseWriter, r *http.Request) {
+		if preferJSON(r.Header.Get("Accept")) {
+			writeHealth(w, time.Now().UTC())
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(page))
+	}
 }
 
 func writeHealth(w http.ResponseWriter, now time.Time) {

@@ -192,46 +192,35 @@ func (t *Tree) openNSRoot(ns string) (*os.Root, error) {
 		return nil, err
 	}
 	defer dataRoot.Close()
-	nsInfo, err := openNoFollowDir(dataRoot, ns)
-	if err != nil {
-		return nil, err
-	}
-	return openVerifiedRoot(dataRoot, ns, nsInfo)
+	return openChildDir(dataRoot, ns)
 }
 
-func openNoFollowDir(dataRoot *os.Root, ns string) (os.FileInfo, error) {
-	nsFD, err := dataRoot.OpenFile(ns, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
-	if err != nil {
-		if errors.Is(err, syscall.ELOOP) {
-			return nil, syscall.ENOTDIR
-		}
-		return nil, mapRootOpenErr(err)
+// openChildDir opens the directory name of root. It refuses a symlink.
+func openChildDir(root *os.Root, name string) (*os.Root, error) {
+	info, err := root.Lstat(name)
+	if err == nil && !info.IsDir() {
+		err = syscall.ENOTDIR
 	}
-	defer nsFD.Close()
-	info, err := nsFD.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.IsDir() {
-		return nil, syscall.ENOTDIR
-	}
-	return info, nil
-}
-
-func openVerifiedRoot(dataRoot *os.Root, ns string, want os.FileInfo) (*os.Root, error) {
-	nsRoot, err := dataRoot.OpenRoot(ns)
 	if err != nil {
 		return nil, mapRootOpenErr(err)
 	}
-	got, err := nsRoot.Stat(".")
+	return openVerifiedRoot(root, name, info)
+}
+
+func openVerifiedRoot(parent *os.Root, name string, want os.FileInfo) (*os.Root, error) {
+	root, err := parent.OpenRoot(name)
+	if err != nil {
+		return nil, mapRootOpenErr(err)
+	}
+	got, err := root.Stat(".")
 	if err != nil || !os.SameFile(want, got) {
-		_ = nsRoot.Close()
+		_ = root.Close()
 		if err != nil {
 			return nil, err
 		}
 		return nil, syscall.EINVAL
 	}
-	return nsRoot, nil
+	return root, nil
 }
 
 func statRegular(f *os.File) (os.FileInfo, error) {

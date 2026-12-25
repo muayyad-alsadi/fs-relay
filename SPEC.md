@@ -23,11 +23,11 @@ The path segment after `/fs/` is the namespace: `[A-Za-z0-9_-]+`, non-empty, at 
 
 ## Token
 
-Every connection except `GET /` carries one shared secret. The header is `Authorization: Bearer <token>`. The secret is at least 8 characters from `[A-Za-z0-9_-]`. Capitals are distinct. That alphabet needs no encoding in a header or a URL. The server does not write the secret into a response, a client id, or a URL.
+Every connection except `GET /` and the admin page carries one shared secret. The header is `Authorization: Bearer <token>`. The secret is at least 8 characters from `[A-Za-z0-9_-]`. Capitals are distinct. That alphabet needs no encoding in a header or a URL. The server does not write the secret into a response, a client id, or a URL. The admin page has its own secret; see "Admin page".
 
 Omit `-token` and `-token-file` and the server prints a secret on its standard error, then uses it. Pass `-token` and that value is the secret when it meets the rule. A value that is too short, or that uses another character, stops the process before it listens. `fs-relay-bind` takes the same flags and sends the secret. It does not invent one. An empty pair on the mount stops it with `pass -token or -token-file`.
 
-`-token-file <path>` reads the secret from a regular file. The process stops if the file is missing, is not a regular file, is larger than 4 KiB, is empty, or has any group or other permission bit. That last rule is the point: an argv secret is readable in `ps`, while a mode-600 file is not. `-token` and `-token-file` cannot be combined, and an explicitly empty value for either flag is refused.
+`-token-file <path>` reads the secret from a regular file. The process stops if the file is missing, is not a regular file, is larger than 4 KiB, is empty, or has any group or other permission bit. The server also refuses a file that belongs to a user other than root or itself. The permission rule is the point: an argv secret is readable in `ps`, while a mode-600 file is not. `-token` and `-token-file` cannot be combined, and an explicitly empty value for either flag is refused.
 
 A request with no secret is `401` and `{"error":{"code":401,"message":"missing token"}}`. A secret that is not the server's is `401` and `{"error":{"code":401,"message":"wrong token"}}`. The server writes the client's address and that reason to its standard error. A bad client id is `400`, and that refusal is logged with the address too. The mount does not retry a refused token. It stops and says so. A server that was restarted without `-token` printed a new secret. `GET /` stays open: it is the welcome page and the health check.
 
@@ -174,6 +174,32 @@ flowchart TD
 
 - Confinement: `internal/local` validates the namespace, rejects empty or climbing paths, opens the file through an OS root handle (`os.OpenRoot`) with `O_NONBLOCK`, and requires a regular file. Relative symlinks inside `data/<namespace>/` are followed; symlinks or paths that escape the namespace, or non-regular files such as FIFOs, return HTTP 400. A directory target, missing file, or missing namespace returns HTTP 404. Permission errors return HTTP 403.
 - Headers and streaming: responses set a strong `ETag` from device, inode, size, modification time, and status-change time (`ctime`), `Cache-Control: private, no-cache`, and `Content-Type` (falling back to `application/octet-stream` when the extension is unknown so `.parquet` skips 512-byte content sniffing). `http.ServeContent` handles `Accept-Ranges: bytes`, single and multi-range `206 Partial Content`, `416 Range Not Satisfiable`, `If-None-Match` (`304`), and `If-Range` on the unwrapped response writer (`sendfile(2)` on Linux).
+
+## Admin page
+
+`GET /ui/` is a page for a person: connected mounts, namespaces, and files. The page, its script, and its style are public and hold no data. The calls behind it are under `/ui/api/`. The router does not serve it. `-no-ui` turns it off, and `/ui/` is then 404.
+
+The page has its own secret, the admin token. `-admin-token` and `-admin-token-file` follow the rules of `-token` and `-token-file`. Without them the server makes one and prints it on its standard error as `fs-relay: admin token <value>`. The two secrets must differ. The admin token does not open `/fs`, `/ws`, `/raw`, or `/http`, and the mount token does not open the page. `-no-ui` with an admin token flag stops the process.
+
+| Route | Result |
+|---|---|
+| `POST /ui/login`, body `{"token":"..."}` | 204 and the session cookie, or 401; 408 when the body takes more than 10 s |
+| `POST /ui/logout` | 204; the browser drops the cookie |
+| `GET /ui/api/namespaces` | each namespace with its connected mounts |
+| `GET /ui/api/list?ns=&dir=&after=` | one page of a directory, at most 1,000 names |
+| `GET /ui/api/file?ns=&path=` | the file as an attachment, with the ranges of `/http/`; `HEAD` works too. As with `/http/`, a symlink that stays inside the namespace is followed. `dir` and `name` can take the place of `path` |
+| `PUT /ui/api/file?ns=&dir=&name=&replace=` | 201 when the body is stored under that name |
+
+- Session: a call under `/ui/api/` needs the session cookie, or the admin token in the `Authorization` header; without one it is 401. The cookie is `<expiry>.<signature>`. The expiry is Unix seconds, 12 hours after sign-in. The signature is HMAC-SHA256 of `ui-session:<expiry>`, keyed by the admin token, so a mount's signature is never a session. The server keeps no session. A sign-out clears the cookie in that browser only. A new admin token ends every session, so a server that makes one at each start signs everyone out at a restart.
+- Cookie scope: `HttpOnly`, `SameSite=Strict`, `Path=/ui`, and `Secure` when the request came over TLS or has `X-Forwarded-Proto: https`. It does not open `/fs`, `/ws`, `/raw`, or `/http`.
+- Other sites: a `POST` or `PUT` that a browser sends from another origin is 403. A proxy in front must keep the `Host` header. A proxy that ends TLS must also send `X-Forwarded-Proto: https`, or the cookie has no `Secure`.
+- Mounts: a mount is shown by its uuid and its transport, `ws` or `join`. The signature is never sent, because uuid and signature together are the mount's identity. A mount in its 8 s hold is not listed.
+- Namespaces: the directories under the data root whose name fits the namespace grammar. A link is not one.
+- Listing: sorted by name in byte order. `next` links to the following page and is absent at the end. A name that is added or removed between two pages does not shift the others. The server keeps no cursor, and browsing assigns no inode. A symlink is listed, but the page has no link that opens it. A `dir` with a symlink, `.`, `..`, or an empty name in it is refused.
+- Links: the server writes each link, because a name that is not UTF-8 does not survive JSON.
+- Upload: the bytes go to a new file `.fs-relay-upload-<random>` in the target directory. When all bytes are stored and synced, the file takes its name in one rename. A reader sees the old file or the new file, never a part. A failed upload leaves the old file as it was. A mount can see the temporary file during the upload. When the upload ends, that name loses its inode and mounts drop it. A server crash, or a directory that became read-only, can leave the file behind. The server logs the second case. A normal stop ends the open uploads with 503 and removes their files. The file is safe to delete then.
+- Upload conflicts: a name that exists is 409. `replace=1` replaces a file, or a symlink itself and not its target. A directory is always 409. A directory that was moved or removed during the upload is 409. A new file has mode 0644 less the umask. A replaced file keeps the permission bits that it has when the new file takes its name, whatever the umask is. As with `rename`, the replaced file's inode is dropped.
+- Upload and mounts: the upload publishes one eviction with the parent inode and the name. The upload gives its directory an inode, so that it can follow a rename. A mount that does not know that inode ignores the eviction.
 
 ## Envelope
 
