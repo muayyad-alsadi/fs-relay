@@ -7,7 +7,7 @@
   "spec_hash": "8b72fe6aa50496e4abac10de081f14f6c96d49c59a3d88e4421fc739b4aae6d7",
   "subject": {
     "algorithm": "sha256",
-    "hash": "712bb71cbcd2fd1a26e36b7275dc4b445f94592292d9efce206cec9f11ce1ccd",
+    "hash": "af1a5be96dbe0f60736e79002e927184c7b11b9da65f88eb9632a775c91c5de0",
     "paths": [
       {
         "path": "ROADMAP.md",
@@ -122,12 +122,12 @@
       {
         "path": "internal/local/browse.go",
         "kind": "file",
-        "hash": "06aba2af04e195c425cd2a6f2f4f38d0357cfbbed53116d732bd7f927cd97801"
+        "hash": "8fe8e68f2fef9cef997f00229a8fa5731bbbce4013f2fbd883b171f0967f1c95"
       },
       {
         "path": "internal/local/browse_test.go",
         "kind": "file",
-        "hash": "6b876888e245e7542c3710b7fd75d9b74a152d2e59b447f245236812c84369f7"
+        "hash": "44b7122456f2b5dc38a83b16d6bbb03919e81b11ababe136c85d0c7ae31604fa"
       },
       {
         "path": "internal/local/path.go",
@@ -143,6 +143,6 @@
     "sila_version": "v1.2.8",
     "bwrap": "bubblewrap 0.13.1"
   },
-  "previous": "2b8b769e0193533b04c7a138704e888cedf5b19dc6879d952bed7ee392839110",
-  "verified_at": "2026-12-25T00:23:53Z"
+  "previous": "8d8403554d979843cd6623d5aca9c794f0c176ed1e44107cdc3d795ab33d31e8",
+  "verified_at": "2026-12-25T00:32:52Z"
 }
