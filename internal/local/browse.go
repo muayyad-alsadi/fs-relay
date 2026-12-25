@@ -234,7 +234,11 @@ func (t *Tree) discard(d uploadDir, tmp string) ([]wire.Change, error) {
 	t.op.Lock()
 	defer t.op.Unlock()
 	if err := d.root.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("%w: %w", ErrLeftBehind, err)
+		dir, relErr := t.relOf(d.ns, d.ino)
+		if relErr != nil {
+			dir = d.rel
+		}
+		return nil, fmt.Errorf("%w: %s: %w", ErrLeftBehind, childRel(dir, tmp), err)
 	}
 	return t.forgetTemp(d, tmp), nil
 }

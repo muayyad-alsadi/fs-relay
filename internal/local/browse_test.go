@@ -437,6 +437,36 @@ func TestUploadForgetsTemp(t *testing.T) {
 	}
 }
 
+// TestUploadLeftBehind makes the directory read-only during an upload. The
+// error names the place of the file, also after a mount moved the directory.
+func TestUploadLeftBehind(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores the directory mode")
+	}
+	for _, name := range []string{"in", "away"} {
+		t.Run(name, func(t *testing.T) {
+			tr, root := newTree(t)
+			call(t, tr, wire.Mkdir, wire.Params{Inode: 1, Name: "in", Mode: 0o755})
+			dir := filepath.Join(root, "demo", name)
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+			body := midway(func() error {
+				var err error
+				if name != "in" {
+					_, err = tr.Call(context.Background(), wire.Rename, wire.Params{Namespace: "demo", Inode: 1, Name: "in", NewInode: 1, NewName: name})
+				}
+				return errors.Join(err, os.Chmod(dir, 0o555), io.ErrUnexpectedEOF)
+			})
+			_, err := tr.WriteFileRel(context.Background(), Upload{NS: "demo", Dir: "in", Name: "f"}, body)
+			if !errors.Is(err, ErrLeftBehind) || !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("got %v", err)
+			}
+			if !strings.Contains(err.Error(), ": "+name+"/"+uploadPrefix) {
+				t.Fatalf("no place in %v", err)
+			}
+		})
+	}
+}
+
 func TestUploadLosesDirectory(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

@@ -69,7 +69,7 @@ The first run found one fault: the content policy blocked the empty page icon. I
 
 ## Open for Review
 
-The user answered D1 (a separate admin token, kept in a cookie) and D2 (on by default, `-no-ui` turns it off) on 2026-12-25. Both are built. CodeRabbit and a `preflight-deep-diff` review read the code on PR #61. Their findings are fixed, with these tests: `TestUploadKeepsMode`, `TestUploadForgetsTemp`, `TestUploadLosesDirectory`, `TestWriteFileRelChanges`, `TestUIUploadReportsTemp`, `TestUIUploadStops`, `TestUILoginStalls`, `TestTokenFileOwner`, `TestUILinks`, `TestUIDownload`, and the browser run.
+The user answered D1 (a separate admin token, kept in a cookie) and D2 (on by default, `-no-ui` turns it off) on 2026-12-25. Both are built. CodeRabbit and a `preflight-deep-diff` review read the code on PR #61. Their findings are fixed, with these tests: `TestUploadKeepsMode`, `TestUploadForgetsTemp`, `TestUploadLosesDirectory`, `TestUploadLeftBehind`, `TestWriteFileRelChanges`, `TestUIUploadReportsTemp`, `TestUIUploadStops`, `TestUILoginStalls`, `TestTokenFileOwner`, `TestUILinks`, `TestUIDownload`, and the browser run.
 
 Left as they are: `serveRoot` keeps its boolean parameter, because a second change of `handler` on this branch gates in `just lint`. The router keeps its own token reader.
 
