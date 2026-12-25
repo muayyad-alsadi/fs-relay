@@ -33,6 +33,9 @@ const (
 	KindOther = "other"
 )
 
+// ErrLeftBehind means a failed upload could not remove its temporary file.
+var ErrLeftBehind = errors.New("temporary upload file left behind")
+
 // DirItem is one row of a listing for people. It has no protocol inode.
 type DirItem struct {
 	Name  string
@@ -162,40 +165,98 @@ func kindOf(mode fs.FileMode) string {
 	}
 }
 
-// WriteFileRel stores r as the file name in the directory dir and returns
-// what mounts must drop. The name appears only when every byte is stored.
-// flags is 0 to replace a file, or wire.RenameNoReplace to refuse one.
-func (t *Tree) WriteFileRel(ctx context.Context, ns, dir, name string, r io.Reader, flags uint32) ([]wire.Change, error) {
-	if err := oneName(name); err != nil {
+// Upload says where WriteFileRel puts a file. Flags is 0 to replace a file,
+// or wire.RenameNoReplace to refuse one.
+type Upload struct {
+	NS, Dir, Name string
+	Flags         uint32
+}
+
+// WriteFileRel stores r in the file that up names and returns what mounts
+// must drop. The name appears only when every byte is stored.
+// Mounts must drop the changes also when it returns an error.
+func (t *Tree) WriteFileRel(ctx context.Context, up Upload, r io.Reader) (changes []wire.Change, err error) {
+	if err := oneName(up.Name); err != nil {
 		return nil, err
 	}
-	if flags&^wire.RenameNoReplace != 0 {
+	if up.Flags&^wire.RenameNoReplace != 0 {
 		return nil, syscall.EINVAL
 	}
-	root, err := t.openDirRoot(ns, dir)
+	d, err := t.enterUploadDir(up.NS, up.Dir)
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
-	mode, err := uploadMode(root, name, flags)
+	defer d.root.Close()
+	mode, err := uploadMode(d.root, up.Name, up.Flags)
 	if err != nil {
 		return nil, err
 	}
 	tmp := uploadPrefix + rand.Text()
-	if err := spool(ctx, root, tmp, r, mode); err != nil {
-		return nil, err
-	}
-	changes, err := t.publishUpload(root, ns, dir, tmp, name, flags)
+	f, err := d.root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
-		_ = root.Remove(tmp)
 		return nil, err
 	}
-	return changes, nil
+	if err = spool(ctx, f, r); err == nil {
+		changes, err = t.publishUpload(d, tmp, up)
+	}
+	if err == nil {
+		return changes, nil
+	}
+	changes, cleanErr := t.discard(d, tmp)
+	return changes, errors.Join(err, cleanErr)
+}
+
+// uploadDir is the directory of one upload. rel is spelled as the volume
+// stores it. ino follows the directory when a mount renames it.
+type uploadDir struct {
+	root *os.Root
+	ns   string
+	rel  string
+	ino  uint64
+}
+
+func (t *Tree) enterUploadDir(ns, dir string) (uploadDir, error) {
+	t.op.RLock()
+	defer t.op.RUnlock()
+	root, err := t.openDirRoot(ns, dir)
+	if err != nil {
+		return uploadDir{}, err
+	}
+	rel := dir
+	if dir != "" {
+		rel = t.storedPath(ns, dir)
+	}
+	return uploadDir{root: root, ns: ns, rel: rel, ino: t.assign(ns, rel)}, nil
+}
+
+// discard removes the temporary file of a failed upload.
+func (t *Tree) discard(d uploadDir, tmp string) ([]wire.Change, error) {
+	t.op.Lock()
+	defer t.op.Unlock()
+	if err := d.root.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("%w: %w", ErrLeftBehind, err)
+	}
+	return t.forgetTemp(d, tmp), nil
+}
+
+// forgetTemp drops the inode that a listing gave to the temporary file. It
+// reports the name only then, because no other mount can know it.
+func (t *Tree) forgetTemp(d uploadDir, tmp string) []wire.Change {
+	dir, err := t.relOf(d.ns, d.ino)
+	if err != nil {
+		return nil
+	}
+	rel := childRel(dir, tmp)
+	if !t.known(d.ns, rel) {
+		return nil
+	}
+	t.forget(d.ns, rel)
+	return oneChange(d.ino, tmp)
 }
 
 // uploadMode is the permission of the new file: that of the file it
 // replaces, or 0644 before the umask. It refuses a hopeless upload before
-// the bytes arrive; the rename checks again.
+// the bytes arrive; publishUpload checks again.
 func uploadMode(root *os.Root, name string, flags uint32) (os.FileMode, error) {
 	info, err := root.Lstat(name)
 	switch {
@@ -214,22 +275,14 @@ func uploadMode(root *os.Root, name string, flags uint32) (os.FileMode, error) {
 	}
 }
 
-// spool stores r in the new file tmp. It holds no lock of the tree, so a
-// slow sender does not stop a mount. A failure leaves no file.
-func spool(ctx context.Context, root *os.Root, tmp string, r io.Reader, mode os.FileMode) error {
-	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
-	if err != nil {
-		return err
-	}
-	err = copySteps(ctx, f, r)
+// spool stores r in f and closes f. It holds no lock of the tree, so a slow
+// sender does not stop a mount.
+func spool(ctx context.Context, f *os.File, r io.Reader) error {
+	err := copySteps(ctx, f, r)
 	if err == nil {
 		err = f.Sync()
 	}
-	if err = errors.Join(err, f.Close()); err != nil {
-		_ = root.Remove(tmp)
-		return err
-	}
-	return nil
+	return errors.Join(err, f.Close())
 }
 
 func copySteps(ctx context.Context, f *os.File, r io.Reader) error {
@@ -249,37 +302,55 @@ func copySteps(ctx context.Context, f *os.File, r io.Reader) error {
 
 // publishUpload gives tmp its final name under the tree's write lock, by the
 // rules of rename: a replaced file loses its inode.
-func (t *Tree) publishUpload(root *os.Root, ns, dir, tmp, name string, flags uint32) ([]wire.Change, error) {
+func (t *Tree) publishUpload(d uploadDir, tmp string, up Upload) ([]wire.Change, error) {
 	t.op.Lock()
 	defer t.op.Unlock()
-	if err := t.stillAt(root, ns, dir); err != nil {
+	if err := t.stillAt(d); err != nil {
 		return nil, err
 	}
-	dirRel := dir
-	if dir != "" {
-		dirRel = t.storedPath(ns, dir)
+	if err := keepMode(d.root, tmp, up.Name); err != nil {
+		return nil, err
 	}
-	dirAbs := filepath.Join(t.root, ns, dir)
-	newRel, newAbs := childRel(dirRel, name), filepath.Join(dirAbs, name)
+	dirAbs := filepath.Join(t.root, d.ns, d.rel)
+	newRel, newAbs := childRel(d.rel, up.Name), filepath.Join(dirAbs, up.Name)
 	oldRel := storedRel(newRel, newAbs)
-	if err := renameAt(filepath.Join(dirAbs, tmp), newAbs, flags); err != nil {
+	if err := renameAt(filepath.Join(dirAbs, tmp), newAbs, up.Flags); err != nil {
 		return nil, err
 	}
-	changes := t.replaced(ns, storedRel(newRel, newAbs))
+	changes := t.replaced(d, storedRel(newRel, newAbs))
 	if oldRel != newRel {
-		changes = append(changes, t.replaced(ns, oldRel)...)
+		changes = append(changes, t.replaced(d, oldRel)...)
 	}
-	return changes, nil
+	return append(changes, t.forgetTemp(d, tmp)...), nil
+}
+
+// keepMode gives tmp the permission bits that the replaced file has now. A
+// mount may have changed them during the upload, and the umask cut them.
+func keepMode(root *os.Root, tmp, name string) error {
+	info, err := root.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		return err
+	}
+	return root.Chmod(tmp, info.Mode().Perm())
 }
 
 // stillAt refuses an upload whose directory was moved while it arrived.
-func (t *Tree) stillAt(root *os.Root, ns, dir string) error {
-	now, err := t.openDirRoot(ns, dir)
+func (t *Tree) stillAt(d uploadDir) error {
+	if rel, err := t.relOf(d.ns, d.ino); err != nil || rel != d.rel {
+		return syscall.ESTALE
+	}
+	now, err := t.openDirRoot(d.ns, d.rel)
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return syscall.ESTALE
+	}
 	if err != nil {
 		return err
 	}
 	defer now.Close()
-	want, err := root.Stat(".")
+	want, err := d.root.Stat(".")
 	if err != nil {
 		return err
 	}
@@ -293,16 +364,9 @@ func (t *Tree) stillAt(root *os.Root, ns, dir string) error {
 	return nil
 }
 
-// replaced forgets the inode of rel and reports the change. A directory with
-// no inode is in no mount's cache, so it reports nothing.
-func (t *Tree) replaced(ns, rel string) []wire.Change {
-	t.forget(ns, rel)
-	parentRel, name := splitRel(rel)
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	st := t.ns[ns]
-	if st == nil {
-		return nil
-	}
-	return oneChange(st.byPath[parentRel], name)
+// replaced forgets the inode of rel, a name in d, and reports the change.
+func (t *Tree) replaced(d uploadDir, rel string) []wire.Change {
+	t.forget(d.ns, rel)
+	_, name := splitRel(rel)
+	return oneChange(d.ino, name)
 }

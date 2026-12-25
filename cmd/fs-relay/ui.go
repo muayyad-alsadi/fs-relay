@@ -4,9 +4,11 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"log"
 	"mime"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"strings"
 	"syscall"
@@ -154,10 +156,7 @@ func (u *adminUI) list(w http.ResponseWriter, r *http.Request) {
 }
 
 func uiItemLink(ns, dir string, it local.DirItem) string {
-	rel := it.Name
-	if dir != "" {
-		rel = dir + "/" + it.Name
-	}
+	rel := joinRel(dir, it.Name)
 	switch it.Kind {
 	case local.KindDir:
 		return uiLink("list", "ns", ns, "dir", rel)
@@ -166,6 +165,13 @@ func uiItemLink(ns, dir string, it local.DirItem) string {
 	default:
 		return ""
 	}
+}
+
+func joinRel(dir, name string) string {
+	if dir == "" {
+		return name
+	}
+	return dir + "/" + name
 }
 
 // uiCrumbs links the namespace and each directory down to dir.
@@ -193,10 +199,15 @@ func uiLink(call string, pairs ...string) string {
 }
 
 // download sends a file as an attachment, so an HTML file from the tree
-// never runs as part of the admin page.
+// never runs as part of the admin page. It also takes the dir and name of an
+// upload, so the page can ask whether a name is free.
 func (u *adminUI) download(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	f, info, err := u.tree.OpenReadOnly(q.Get("ns"), q.Get("path"))
+	rel := q.Get("path")
+	if q.Has("name") {
+		rel = joinRel(q.Get("dir"), q.Get("name"))
+	}
+	f, info, err := u.tree.OpenReadOnly(q.Get("ns"), rel)
 	if err != nil {
 		writeUIErr(w, err)
 		return
@@ -204,7 +215,7 @@ func (u *adminUI) download(w http.ResponseWriter, r *http.Request) {
 	defer f.Close()
 	setHTTPFileHeaders(w, info)
 	w.Header().Set("Content-Security-Policy", uiFilePolicy)
-	w.Header().Set("Content-Disposition", attachment(path.Base(q.Get("path"))))
+	w.Header().Set("Content-Disposition", attachment(path.Base(rel)))
 	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
 }
 
@@ -215,19 +226,31 @@ func attachment(name string) string {
 	return "attachment"
 }
 
+// bodyStop ends the read of a request body when the server stops.
+type bodyStop struct{ *http.ResponseController }
+
+func (b *bodyStop) Close() error { return b.SetReadDeadline(time.Unix(1, 0)) }
+
 func (u *adminUI) upload(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	flags := uint32(wire.RenameNoReplace)
 	if q.Get("replace") == "1" {
 		flags = 0
 	}
+	stop := &bodyStop{http.NewResponseController(w)}
+	u.hub.uploads.add(stop)
+	defer u.hub.uploads.remove(stop)
 	ns := q.Get("ns")
-	changes, err := u.tree.WriteFileRel(r.Context(), ns, q.Get("dir"), q.Get("name"), r.Body, flags)
+	up := local.Upload{NS: ns, Dir: q.Get("dir"), Name: q.Get("name"), Flags: flags}
+	changes, err := u.tree.WriteFileRel(r.Context(), up, r.Body)
+	u.hub.evict(ns, changes)
+	if errors.Is(err, local.ErrLeftBehind) {
+		log.Printf("fs-relay: upload to namespace %s: %v", ns, err)
+	}
 	if err != nil {
 		writeUIErr(w, err)
 		return
 	}
-	u.hub.evict(ns, changes)
 	w.WriteHeader(http.StatusCreated)
 }
 
@@ -239,11 +262,12 @@ var uiErrs = []struct {
 }{
 	{syscall.EEXIST, http.StatusConflict, "this name exists"},
 	{syscall.EISDIR, http.StatusConflict, "a directory has this name"},
-	{syscall.ESTALE, http.StatusConflict, "the directory was moved during the upload"},
+	{syscall.ESTALE, http.StatusConflict, "the directory was moved or removed during the upload"},
 	{syscall.ENOSPC, http.StatusInsufficientStorage, "no space left on the server"},
 	{syscall.EDQUOT, http.StatusInsufficientStorage, "no space left on the server"},
 	{syscall.EROFS, http.StatusForbidden, "the server's directory is read-only"},
 	{syscall.ENAMETOOLONG, http.StatusBadRequest, "the name is too long"},
+	{os.ErrDeadlineExceeded, http.StatusServiceUnavailable, "the server is stopping; the file is not stored"},
 	{wire.ErrParams, http.StatusBadRequest, "bad path"},
 }
 

@@ -1,9 +1,12 @@
 package main
 
 import (
+	"cmp"
 	"crypto/hmac"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +16,7 @@ const (
 	uiCookie    = "fs_relay_ui"
 	uiSession   = 12 * time.Hour
 	uiLoginBody = 8 << 10
+	uiLoginWait = 10 * time.Second
 )
 
 // uiAuth signs a browser in with the admin token. The cookie is
@@ -21,6 +25,9 @@ const (
 type uiAuth struct {
 	token string
 	now   func() time.Time
+	// loginWait is how long a sign-in body may take. Anyone can start one.
+	// Zero means uiLoginWait.
+	loginWait time.Duration
 }
 
 // value signs an expiry. The prefix keeps it apart from a client signature.
@@ -59,8 +66,14 @@ func (a uiAuth) login(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Token string `json:"token"`
 	}
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(cmp.Or(a.loginWait, uiLoginWait)))
 	r.Body = http.MaxBytesReader(w, r.Body, uiLoginBody)
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	err := json.NewDecoder(r.Body).Decode(&body)
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		http.Error(w, "the request took too long", http.StatusRequestTimeout)
+		return
+	}
+	if err != nil {
 		http.Error(w, "bad body", http.StatusBadRequest)
 		return
 	}

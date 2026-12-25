@@ -4,7 +4,7 @@ Read `goal.md` and `facts.md` first. Read `docs/agents/golang.md` before you edi
 
 ## Execution Steps
 
-- [x] **T0 — Decisions**: Ask the user about D1 (sign-in) and D2 (on by default). Write the result in `goal.md`. Done with the defaults: the user started the goal without an answer. Claim the goal: `sila goals claim admin-web-ui --agent=<name>`.
+- [x] **T0 — Decisions**: Ask the user about D1 (sign-in) and D2 (on by default). Write the result in `goal.md`. The first version used the defaults, because the user started the goal without an answer. The user answered later on 2026-12-25, and `goal.md` has the answers. Claim the goal: `sila goals claim admin-web-ui --agent=<name>`.
 - [x] **T1 — `internal/local/browse.go`**: Add `Namespaces`, `ReadDirRel`, and `WriteFileRel` with the invariants in `facts.md`.
   1. `ReadDirRel` keeps only the smallest `limit` names after `after` while it scans, then stats only those. It does not call `assign`.
   2. `WriteFileRel` streams first, syncs the file, then takes `Tree.op` for the publish step. It checks `ctx` while it copies.

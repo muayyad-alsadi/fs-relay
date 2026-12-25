@@ -26,7 +26,7 @@ func do(t *testing.T, steps ...error) {
 }
 
 func upload(tr *Tree, dir, name, body string, flags uint32) ([]wire.Change, error) {
-	return tr.WriteFileRel(context.Background(), "demo", dir, name, strings.NewReader(body), flags)
+	return tr.WriteFileRel(context.Background(), Upload{NS: "demo", Dir: dir, Name: name, Flags: flags}, strings.NewReader(body))
 }
 
 // noTemps fails when an upload left its temporary file in dir.
@@ -166,7 +166,7 @@ func TestBrowseRefusesPaths(t *testing.T) {
 			if _, _, err := tr.ReadDirRel(tc.ns, tc.dir, "", 10); !errors.Is(err, tc.want) {
 				t.Fatalf("list = %v, want %v", err, tc.want)
 			}
-			_, err := tr.WriteFileRel(context.Background(), tc.ns, tc.dir, "x", strings.NewReader("x"), 0)
+			_, err := tr.WriteFileRel(context.Background(), Upload{NS: tc.ns, Dir: tc.dir, Name: "x"}, strings.NewReader("x"))
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("write = %v, want %v", err, tc.want)
 			}
@@ -258,7 +258,7 @@ func TestWriteFileRelCutUpload(t *testing.T) {
 		{name: "canceled", ctx: canceled, body: strings.NewReader("x"), want: context.Canceled},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := tr.WriteFileRel(tc.ctx, "demo", "", "f", tc.body, 0); !errors.Is(err, tc.want) {
+			if _, err := tr.WriteFileRel(tc.ctx, Upload{NS: "demo", Name: "f"}, tc.body); !errors.Is(err, tc.want) {
 				t.Fatalf("got %v, want %v", err, tc.want)
 			}
 			wantFile(t, filepath.Join(demo, "f"), "old")
@@ -310,7 +310,7 @@ func TestSlowUploadBlocksNobody(t *testing.T) {
 			body, send := io.Pipe()
 			done := make(chan error, 1)
 			go func() {
-				_, err := tr.WriteFileRel(context.Background(), "demo", "in", "slow", body, 0)
+				_, err := tr.WriteFileRel(context.Background(), Upload{NS: "demo", Dir: "in", Name: "slow"}, body)
 				done <- err
 			}()
 			if _, err := io.WriteString(send, "first"); err != nil {
@@ -352,9 +352,130 @@ func useTree(t *testing.T, tr *Tree, move bool) {
 	}
 }
 
+// midway is an upload body that runs fn after its first bytes are stored.
+// An error of fn becomes the error of the upload.
+func midway(fn func() error) io.Reader {
+	body, send := io.Pipe()
+	go func() {
+		_, err := io.WriteString(send, "body")
+		_ = send.CloseWithError(errors.Join(err, fn()))
+	}()
+	return body
+}
+
+// TestUploadKeepsMode replaces f, which has mode before, while a mount sets
+// mode during.
+func TestUploadKeepsMode(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		before, during os.FileMode
+	}{
+		{name: "wider than the umask", before: 0o664, during: 0o664},
+		{name: "closed during the upload", before: 0o644, during: 0o600},
+		{name: "opened during the upload", before: 0o600, during: 0o666},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr, root := newTree(t)
+			f := filepath.Join(root, "demo", "f")
+			do(t, os.WriteFile(f, nil, 0o600), os.Chmod(f, tc.before))
+			body := midway(func() error { return os.Chmod(f, tc.during) })
+			_, err := tr.WriteFileRel(context.Background(), Upload{NS: "demo", Name: "f"}, body)
+			do(t, err)
+			info, err := os.Stat(f)
+			if err != nil || info.Mode().Perm() != tc.during {
+				t.Fatalf("mode %v %v, want %v", info.Mode(), err, tc.during)
+			}
+			wantFile(t, f, "body")
+		})
+	}
+}
+
+// TestUploadForgetsTemp lists the directory during an upload, as a mount
+// does. Afterwards the temporary name is reported and has no inode.
+func TestUploadForgetsTemp(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		during func(tr *Tree, demo string) error
+		want   error
+	}{
+		{name: "stored", during: func(*Tree, string) error { return nil }},
+		{name: "refused", want: syscall.EEXIST, during: func(_ *Tree, demo string) error {
+			return os.WriteFile(filepath.Join(demo, "in", "f"), nil, 0o644)
+		}},
+		{name: "moved", want: syscall.ESTALE, during: func(tr *Tree, _ string) error {
+			_, err := tr.Call(context.Background(), wire.Rename, wire.Params{Namespace: "demo", Inode: 1, Name: "in", NewInode: 1, NewName: "away"})
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr, root := newTree(t)
+			demo := filepath.Join(root, "demo")
+			dir := call(t, tr, wire.Mkdir, wire.Params{Inode: 1, Name: "in"}).Attr.Ino
+			var tmp wire.Dirent
+			body := midway(func() error {
+				res, err := tr.Call(context.Background(), wire.Readdir, wire.Params{Namespace: "demo", Inode: dir})
+				if err != nil || len(res.Entries) != 1 {
+					return fmt.Errorf("listed %+v: %v", res.Entries, err)
+				}
+				tmp = res.Entries[0]
+				return tc.during(tr, demo)
+			})
+			got, err := tr.WriteFileRel(context.Background(), Upload{NS: "demo", Dir: "in", Name: "f", Flags: wire.RenameNoReplace}, body)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("got %v, want %v", err, tc.want)
+			}
+			if !strings.HasPrefix(tmp.Name, uploadPrefix) || !slices.Contains(got, wire.Change{Parent: dir, Name: tmp.Name}) {
+				t.Fatalf("listed %q, reported %+v", tmp.Name, got)
+			}
+			if err := callErr(t, tr, wire.Getattr, wire.Params{Inode: tmp.Attr.Ino}); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("the old inode answers %v", err)
+			}
+			if tr.known("demo", "in/"+tmp.Name) || tr.known("demo", "away/"+tmp.Name) {
+				t.Fatal("the temporary name still has an inode")
+			}
+		})
+	}
+}
+
+func TestUploadLosesDirectory(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		during func(dir string) error
+		want   []error
+	}{
+		{name: "removed", during: os.RemoveAll, want: []error{syscall.ESTALE}},
+		{name: "now a file", want: []error{syscall.ESTALE}, during: func(dir string) error {
+			return errors.Join(os.RemoveAll(dir), os.WriteFile(dir, nil, 0o644))
+		}},
+		{name: "read-only", want: []error{syscall.EACCES, ErrLeftBehind}, during: func(dir string) error {
+			return os.Chmod(dir, 0o555)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if os.Geteuid() == 0 && len(tc.want) > 1 {
+				t.Skip("root ignores the directory mode")
+			}
+			tr, root := newTree(t)
+			dir := filepath.Join(root, "demo", "in")
+			do(t, os.Mkdir(dir, 0o755))
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+			body := midway(func() error { return tc.during(dir) })
+			_, err := tr.WriteFileRel(context.Background(), Upload{NS: "demo", Dir: "in", Name: "f"}, body)
+			for _, want := range tc.want {
+				if !errors.Is(err, want) {
+					t.Fatalf("got %v, want %v", err, want)
+				}
+			}
+		})
+	}
+}
+
 func TestWriteFileRelChanges(t *testing.T) {
+	fresh, _ := newTree(t)
+	if got, err := upload(fresh, "", "f", "x", 0); err != nil || !slices.Equal(got, []wire.Change{{Parent: 1, Name: "f"}}) {
+		t.Fatalf("first use of the namespace: %+v %v", got, err)
+	}
 	tr, root := newTree(t)
-	do(t, os.Mkdir(filepath.Join(root, "demo", "unseen"), 0o755))
 	sub := call(t, tr, wire.Mkdir, wire.Params{Inode: 1, Name: "sub"}).Attr.Ino
 	for _, tc := range []struct {
 		dir  string
@@ -362,12 +483,17 @@ func TestWriteFileRelChanges(t *testing.T) {
 	}{
 		{dir: "", want: []wire.Change{{Parent: 1, Name: "f"}}},
 		{dir: "sub", want: []wire.Change{{Parent: sub, Name: "f"}}},
-		{dir: "unseen"},
 	} {
 		got, err := upload(tr, tc.dir, "f", "x", 0)
 		if err != nil || !slices.Equal(got, tc.want) {
 			t.Fatalf("%q: got %+v %v, want %+v", tc.dir, got, err, tc.want)
 		}
+	}
+	do(t, os.Mkdir(filepath.Join(root, "demo", "unseen"), 0o755))
+	got, err := upload(tr, "unseen", "f", "x", 0)
+	ino := call(t, tr, wire.Lookup, wire.Params{Inode: 1, Name: "unseen"}).Attr.Ino
+	if err != nil || !slices.Equal(got, []wire.Change{{Parent: ino, Name: "f"}}) {
+		t.Fatalf("unseen: got %+v %v, want parent %d", got, err, ino)
 	}
 	old := call(t, tr, wire.Lookup, wire.Params{Inode: 1, Name: "f"}).Attr
 	if _, err := upload(tr, "", "f", "longer", 0); err != nil {

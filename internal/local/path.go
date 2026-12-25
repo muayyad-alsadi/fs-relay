@@ -207,20 +207,20 @@ func openChildDir(root *os.Root, name string) (*os.Root, error) {
 	return openVerifiedRoot(root, name, info)
 }
 
-func openVerifiedRoot(dataRoot *os.Root, ns string, want os.FileInfo) (*os.Root, error) {
-	nsRoot, err := dataRoot.OpenRoot(ns)
+func openVerifiedRoot(parent *os.Root, name string, want os.FileInfo) (*os.Root, error) {
+	root, err := parent.OpenRoot(name)
 	if err != nil {
 		return nil, mapRootOpenErr(err)
 	}
-	got, err := nsRoot.Stat(".")
+	got, err := root.Stat(".")
 	if err != nil || !os.SameFile(want, got) {
-		_ = nsRoot.Close()
+		_ = root.Close()
 		if err != nil {
 			return nil, err
 		}
 		return nil, syscall.EINVAL
 	}
-	return nsRoot, nil
+	return root, nil
 }
 
 func statRegular(f *os.File) (os.FileInfo, error) {

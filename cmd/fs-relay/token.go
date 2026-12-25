@@ -82,27 +82,40 @@ func (tf tokenFlags) token() (string, error) {
 	return loadExplicitToken(*tf.value, *tf.file)
 }
 
-// hubFromFlags reads both tokens. The admin token stays empty with noUI.
-func hubFromFlags(mount, admin tokenFlags, noUI bool) (*hub, error) {
-	if value, file := admin.passed(); noUI && (value || file) {
+// hubFlags are the flags that say who may use the server.
+type hubFlags struct {
+	mount, admin tokenFlags
+	noUI         *bool
+}
+
+func newHubFlags(set *flag.FlagSet) hubFlags {
+	return hubFlags{
+		mount: newTokenFlags(set, "token", "shared secret"),
+		admin: newTokenFlags(set, "admin-token", "secret for the admin page"),
+		noUI:  set.Bool("no-ui", false, "turn off the admin page at /ui/"),
+	}
+}
+
+// hub reads both tokens. With -no-ui the hub has no admin token.
+func (hf hubFlags) hub() (*hub, error) {
+	if value, file := hf.admin.passed(); *hf.noUI && (value || file) {
 		return nil, fmt.Errorf("-no-ui turns off the admin page; leave out -admin-token and -admin-token-file")
 	}
-	token, err := mount.token()
+	token, err := hf.mount.token()
 	if err != nil {
 		return nil, err
 	}
-	h := newHub(token)
-	if noUI {
-		return h, nil
+	if *hf.noUI {
+		return newHub(token), nil
 	}
-	h.adminToken, err = admin.token()
+	admin, err := hf.admin.token()
 	if err != nil {
 		return nil, fmt.Errorf("admin token: %w", err)
 	}
-	if h.adminToken == token {
+	if admin == token {
 		return nil, fmt.Errorf("the admin token must differ from the mount token")
 	}
-	return h, nil
+	return newAdminHub(token, admin), nil
 }
 
 // readTokenFile reads a secret from a regular file only its user can read.
@@ -118,11 +131,8 @@ func readTokenFile(path string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("token file %s: %w", path, err)
 	}
-	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("token file %s is not a regular file", path)
-	}
-	if info.Mode().Perm()&0o077 != 0 {
-		return "", fmt.Errorf("token file %s is readable by other users; chmod 600 %s", path, path)
+	if err := checkTokenFile(path, info, os.Geteuid()); err != nil {
+		return "", err
 	}
 	b, err := io.ReadAll(io.LimitReader(f, 4097))
 	if err != nil {
@@ -139,6 +149,22 @@ func readTokenFile(path string) (string, error) {
 		return "", fmt.Errorf("token file %s: %w", path, err)
 	}
 	return token, nil
+}
+
+// checkTokenFile refuses a file that another user can read or can change.
+// root owns files for its services, so its files pass for every uid.
+func checkTokenFile(path string, info os.FileInfo, uid int) error {
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("token file %s is not a regular file", path)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || st.Uid != 0 && int(st.Uid) != uid {
+		return fmt.Errorf("token file %s belongs to another user; the owner must be root or the user that runs fs-relay", path)
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		return fmt.Errorf("token file %s is readable by other users; chmod 600 %s", path, path)
+	}
+	return nil
 }
 
 // newToken is HMAC-SHA256(key=UUIDv7, msg=pid), as hex.

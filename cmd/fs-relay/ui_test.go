@@ -1,15 +1,19 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -110,6 +114,29 @@ func TestUILogin(t *testing.T) {
 	}
 }
 
+func TestUILoginStalls(t *testing.T) {
+	auth := uiAuth{token: testAdminToken, now: time.Now, loginWait: 20 * time.Millisecond}
+	srv := httptest.NewServer(http.HandlerFunc(auth.login))
+	t.Cleanup(srv.Close)
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := io.WriteString(conn, "POST /ui/login HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\n\r\n{"); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusRequestTimeout {
+		t.Fatalf("status %d", res.StatusCode)
+	}
+}
+
 func TestUINeedsSession(t *testing.T) {
 	fx := newUIFixture(t, map[string]string{"f": "x"})
 	cookie := fx.login(t)
@@ -174,9 +201,7 @@ func TestNoUI(t *testing.T) {
 		{name: "off", status: http.StatusNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := newHub(testToken)
-			h.adminToken = tc.admin
-			hnd, _ := handler(newTestTree(t), h)
+			hnd, _ := handler(newTestTree(t), newAdminHub(testToken, tc.admin))
 			fx := &uiFixture{srv: httptest.NewServer(hnd)}
 			t.Cleanup(fx.srv.Close)
 			if res, _ := fx.send(t, http.MethodGet, "/ui/", ""); res.StatusCode != tc.status {
@@ -278,7 +303,7 @@ func (fx *uiFixture) list(t *testing.T, target string) uiListing {
 
 // TestUILinks walks down by the links of the page, with names that need care.
 func TestUILinks(t *testing.T) {
-	const odd = `a&b #1 <i>?%`
+	const odd = "a&b #1 <i>?%"
 	fx := newUIFixture(t, map[string]string{"sub/" + odd + `/naïve;"q".txt`: "found"})
 	page := fx.list(t, "/ui/api/list?ns=demo")
 	for range 2 {
@@ -290,6 +315,12 @@ func TestUILinks(t *testing.T) {
 	res, body := fx.send(t, http.MethodGet, page.Items[0].Href, "", bearerLine)
 	if res.StatusCode != http.StatusOK || body != "found" {
 		t.Fatalf("download %d %q", res.StatusCode, body)
+	}
+	if res, _ = fx.send(t, http.MethodHead, page.Upload+"&name="+url.QueryEscape(`naïve;"q".txt`), "", bearerLine); res.StatusCode != http.StatusOK {
+		t.Fatalf("taken name %d", res.StatusCode)
+	}
+	if res, _ = fx.send(t, http.MethodHead, page.Upload+"&name=free", "", bearerLine); res.StatusCode != http.StatusNotFound {
+		t.Fatalf("free name %d", res.StatusCode)
 	}
 	if up := fx.list(t, page.Crumbs[1].Href); up.Items[0].Name != odd {
 		t.Fatalf("up %+v", up)
@@ -305,7 +336,7 @@ func TestUILinks(t *testing.T) {
 
 func TestUIDownload(t *testing.T) {
 	fx := newUIFixture(t, map[string]string{"page.html": "<script>alert(1)</script>"})
-	if err := os.Symlink("/etc/passwd", filepath.Join(fx.demo, "out")); err != nil {
+	if err := errors.Join(os.Symlink("/etc/passwd", filepath.Join(fx.demo, "out")), os.Symlink("page.html", filepath.Join(fx.demo, "in"))); err != nil {
 		t.Fatal(err)
 	}
 	res, body := fx.send(t, http.MethodGet, "/ui/api/file?ns=demo&path=page.html", "", bearerLine, "Range: bytes=0-7")
@@ -325,6 +356,7 @@ func TestUIDownload(t *testing.T) {
 		"":          http.StatusBadRequest,
 		"../demo/f": http.StatusBadRequest,
 		"out":       http.StatusBadRequest,
+		"in":        http.StatusOK,
 		"gone":      http.StatusNotFound,
 	} {
 		res, _ := fx.send(t, http.MethodGet, uiLink("file", "ns", "demo", "path", path), "", bearerLine)
@@ -363,8 +395,79 @@ func TestUIUploadRefusals(t *testing.T) {
 	}
 }
 
+// TestUIUploadStops leaves an upload open while the server stops.
+func TestUIUploadStops(t *testing.T) {
+	fx := newUIFixture(t, nil)
+	conn, err := net.Dial("tcp", fx.srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	for _, stop := range []func(){func() { fx.awaitTemp(t) }, func() {}} {
+		if _, err := io.WriteString(conn, "PUT /ui/api/file?ns=demo&name=f HTTP/1.1\r\nHost: x\r\n"+bearerLine+"\r\nContent-Length: 9\r\n\r\nhalf"); err != nil {
+			t.Fatal(err)
+		}
+		stop()
+		fx.hub.uploads.closeAll()
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("status %d", res.StatusCode)
+		}
+		if left, err := os.ReadDir(fx.demo); err != nil || len(left) != 0 {
+			t.Fatalf("left %v %v", left, err)
+		}
+		if conn, err = net.Dial("tcp", fx.srv.Listener.Addr().String()); err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+	}
+}
+
+// awaitTemp waits until an upload has its temporary file.
+func (fx *uiFixture) awaitTemp(t *testing.T) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); runtime.Gosched() {
+		if names, err := os.ReadDir(fx.demo); err == nil && len(names) > 0 {
+			return
+		}
+	}
+	t.Fatal("the upload did not start")
+}
+
+// TestUIUploadReportsTemp cuts an upload that a mount has listed.
+func TestUIUploadReportsTemp(t *testing.T) {
+	fx := newUIFixture(t, nil)
+	ws, err := client.Dial(context.Background(), fx.srv.URL, "demo", testToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	conn, err := net.Dial("tcp", fx.srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := io.WriteString(conn, "PUT /ui/api/file?ns=demo&name=f HTTP/1.1\r\nHost: x\r\n"+bearerLine+"\r\nContent-Length: 9\r\n\r\nhalf"); err != nil {
+		t.Fatal(err)
+	}
+	fx.awaitTemp(t)
+	res, err := ws.Call(context.Background(), wire.Readdir, wire.Params{Inode: 1})
+	if err != nil || len(res.Entries) != 1 {
+		t.Fatalf("listed %+v %v", res.Entries, err)
+	}
+	conn.Close()
+	if got := awaitChange(t, ws.Events()); got.Parent != 1 || got.Name != res.Entries[0].Name {
+		t.Fatalf("evicted %+v, want %s", got, res.Entries[0].Name)
+	}
+}
+
 func TestUIUploadEvicts(t *testing.T) {
-	fx := newUIFixture(t, map[string]string{"f": "old", "seen/unseen/x": ""})
+	fx := newUIFixture(t, map[string]string{"f": "old", "seen/x": ""})
 	ws, err := client.Dial(context.Background(), fx.srv.URL, "demo", testToken)
 	if err != nil {
 		t.Fatal(err)
@@ -376,12 +479,9 @@ func TestUIUploadEvicts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The unseen directory comes first: an eviction for it would arrive first.
-	for _, q := range []string{"dir=seen/unseen&name=u", "name=f&replace=1"} {
-		res, body := fx.send(t, http.MethodPut, "/ui/api/file?ns=demo&"+q, "new", bearerLine)
-		if res.StatusCode != http.StatusCreated {
-			t.Fatalf("%s: %d %q", q, res.StatusCode, body)
-		}
+	res, body := fx.send(t, http.MethodPut, "/ui/api/file?ns=demo&name=f&replace=1", "new", bearerLine)
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("%d %q", res.StatusCode, body)
 	}
 	if got := awaitEvict(t, join.lines); got.Parent != 1 || got.Name != "f" {
 		t.Fatalf("join %+v", got)

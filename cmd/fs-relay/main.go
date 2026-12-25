@@ -47,9 +47,7 @@ func run() error {
 	flags := flag.NewFlagSet("fs-relay", flag.ContinueOnError)
 	listen := flags.String("listen", "127.0.0.1:8080", "address to listen on")
 	data := flags.String("data", "data", "directory that holds one folder per namespace")
-	mountFlags := newTokenFlags(flags, "token", "shared secret")
-	adminFlags := newTokenFlags(flags, "admin-token", "secret for the admin page")
-	noUI := flags.Bool("no-ui", false, "turn off the admin page at /ui/")
+	access := newHubFlags(flags)
 	forceMulti := flags.Bool("force-multi-serve", false, "serve a data directory that another fs-relay is already using")
 	showVersion := flags.Bool("version", false, "print the version and exit")
 	flags.SetOutput(os.Stderr)
@@ -71,7 +69,7 @@ func run() error {
 		return errUsage
 	}
 
-	hub, err := hubFromFlags(mountFlags, adminFlags, *noUI)
+	hub, err := access.hub()
 	if err != nil {
 		return err
 	}
@@ -101,6 +99,7 @@ func run() error {
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	srv.RegisterOnShutdown(raw.closeAll)
+	srv.RegisterOnShutdown(hub.uploads.closeAll)
 	sigc := make(chan os.Signal, 1)
 	signal.Notify(sigc, syscall.SIGINT, syscall.SIGTERM)
 	defer signal.Stop(sigc)

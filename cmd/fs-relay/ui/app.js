@@ -7,6 +7,8 @@ const TRANSPORTS = { ws: "WebSocket", join: "POST" };
 let namespaces = [];
 let listing = null;
 let refreshTimer = 0;
+let opening = 0;
+let uploading = false;
 
 class SignedOut extends Error {}
 
@@ -26,8 +28,12 @@ async function guard(action) {
       showSignIn(err.message);
       return;
     }
-    say(err instanceof TypeError ? "The server does not answer." : err.message);
+    say(explain(err));
   }
+}
+
+function explain(err) {
+  return err instanceof TypeError ? "The server does not answer." : err.message;
 }
 
 function say(text) {
@@ -67,7 +73,7 @@ async function start() {
   $("admin").hidden = false;
   clearInterval(refreshTimer);
   refreshTimer = setInterval(() => document.hidden || guard(loadNamespaces), REFRESH_MS);
-  await openPage();
+  await guard(openPage);
 }
 
 function currentNamespace() {
@@ -95,27 +101,48 @@ function showMounts() {
   }));
 }
 
+// openPage shows the directory in the address. Only the newest call may
+// change the page: a slower answer for another directory is dropped.
 async function openPage() {
+  const mine = ++opening;
   say("");
-  $("pick").disabled = namespaces.length === 0;
   $("up").disabled = true;
   if (namespaces.length === 0) {
     clearListing();
     say("There is no namespace yet. Create a directory inside the data directory on the server.");
     return;
   }
-  const query = location.hash.slice(1) || namespaces[0].href.split("?")[1];
+  // The address names the namespace from here on, so a new namespace that
+  // sorts first does not change which one is open.
+  if (!location.hash.slice(1)) history.replaceState(null, "", pageLink(namespaces[0].href));
+  const query = location.hash.slice(1);
   $("namespace").value = currentNamespace();
   showMounts();
   clearListing();
-  const page = await (await call("/ui/api/list?" + query)).json();
-  // A slower answer for a directory that is no longer open is dropped.
-  if (location.hash && location.hash.slice(1) !== query) return;
-  showListing(page);
+  try {
+    const page = await (await call("/ui/api/list?" + query)).json();
+    if (mine === opening) showListing(page);
+  } catch (err) {
+    if (mine !== opening && !(err instanceof SignedOut)) return;
+    showWayBack();
+    throw err;
+  }
+}
+
+// showWayBack links to the top of the namespace, for example when the
+// directory in the address is gone.
+function showWayBack() {
+  const ns = namespaces.find((n) => n.name === currentNamespace());
+  if (ns) $("crumbs").replaceChildren(link(ns.name, pageLink(ns.href)));
+}
+
+function allowUpload() {
+  $("pick").disabled = uploading || !listing;
 }
 
 function clearListing() {
   listing = null;
+  allowUpload();
   $("rows").replaceChildren();
   $("crumbs").replaceChildren();
   $("empty").hidden = true;
@@ -124,6 +151,7 @@ function clearListing() {
 
 function showListing(page) {
   listing = page;
+  allowUpload();
   $("rows").replaceChildren();
   $("up").disabled = page.crumbs.length < 2;
   $("crumbs").replaceChildren(...page.crumbs.map((c) => link(c.name, pageLink(c.href))));
@@ -171,30 +199,35 @@ function size(bytes) {
 
 async function showMore() {
   const from = listing;
-  const page = await (await call(from.next)).json();
-  if (listing !== from) return;
-  from.next = page.next;
-  addRows(page);
+  $("more").disabled = true;
+  try {
+    const page = await (await call(from.next)).json();
+    if (listing !== from) return;
+    from.next = page.next;
+    addRows(page);
+  } finally {
+    $("more").disabled = false;
+  }
 }
 
 // upload asks before it sends, so a refused file does not cross the network.
 async function upload(file) {
   const target = listing;
-  const crumb = target.crumbs.at(-1);
   const url = `${target.upload}&name=${encodeURIComponent(file.name)}`;
-  const replace = await nameTaken(crumb, file.name);
+  const replace = await nameTaken(url);
   if (replace && !(await askReplace(file.name))) return;
   await send(replace ? url + "&replace=1" : url, file);
   if (listing === target) await openPage();
   say(`${file.name} is stored.`);
 }
 
-async function nameTaken(dir, name) {
-  const query = new URLSearchParams(dir.href.split("?")[1]);
-  const path = [query.get("dir"), name].filter(Boolean).join("/");
-  const res = await fetch("/ui/api/file?" + new URLSearchParams({ ns: query.get("ns"), path }), { method: "HEAD" });
+// nameTaken is false only when the server finds nothing. A link, a directory,
+// or a file that the server may not read also takes the name.
+async function nameTaken(url) {
+  const res = await fetch(url, { method: "HEAD" });
   if (res.status === 401) throw new SignedOut("Sign in again.");
-  return res.ok;
+  if (res.status >= 500) throw new Error(`The server answered ${res.status}.`);
+  return res.status !== 404;
 }
 
 function askReplace(name) {
@@ -214,7 +247,7 @@ function send(url, file) {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", url);
     xhr.upload.onprogress = (e) => showProgress(file.name, e.loaded / (e.total || 1));
-    xhr.onerror = () => fail(new Error("The upload was cut. The server kept nothing of it."));
+    xhr.onerror = () => fail(new Error("The connection was lost. The file may be stored or not. Look in the directory before you try again."));
     xhr.onload = () => {
       if (xhr.status === 201) done();
       else if (xhr.status === 401) fail(new SignedOut("Sign in again."));
@@ -241,8 +274,8 @@ async function signIn(event) {
   await start();
 }
 
-$("signin-form").addEventListener("submit", (e) => signIn(e).catch(() => {
-  $("signin-note").textContent = "The server does not answer.";
+$("signin-form").addEventListener("submit", (e) => signIn(e).catch((err) => {
+  $("signin-note").textContent = explain(err);
 }));
 $("signout").addEventListener("click", () => guard(async () => {
   await call("/ui/logout", { method: "POST" });
@@ -257,12 +290,14 @@ $("pick").addEventListener("click", () => $("file").click());
 $("file").addEventListener("change", (e) => {
   const [file] = e.target.files;
   if (!file || !listing) return;
-  $("pick").disabled = true;
+  uploading = true;
+  allowUpload();
   guard(() => upload(file)).finally(() => {
     e.target.value = "";
-    $("pick").disabled = false;
+    uploading = false;
+    allowUpload();
   });
 });
 window.addEventListener("hashchange", () => $("admin").hidden || guard(openPage));
 
-start().catch((err) => showSignIn(err instanceof SignedOut ? "" : "The server does not answer."));
+start().catch((err) => showSignIn(err instanceof SignedOut ? "" : explain(err)));

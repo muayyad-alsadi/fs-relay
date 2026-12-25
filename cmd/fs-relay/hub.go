@@ -18,6 +18,8 @@ const (
 
 // hub fans one namespace's events out to its join streams and websockets.
 type hub struct {
+	// uploads are the open uploads of the admin page. A stop ends them.
+	uploads *rawSet
 	mu      sync.Mutex
 	rooms   map[string]*room
 	holdFor time.Duration
@@ -70,12 +72,20 @@ func (m *member) info() clientInfo {
 	return clientInfo{ID: id, Transport: "join"}
 }
 
+// newAdminHub is newHub with the admin page on.
+func newAdminHub(token, adminToken string) *hub {
+	h := newHub(token)
+	h.adminToken = adminToken
+	return h
+}
+
 // newHub constructs a namespace pubsub hub authenticated with token.
 func newHub(token string) *hub {
 	return &hub{
 		rooms:   map[string]*room{},
 		holdFor: holdFor,
 		token:   token,
+		uploads: newRawSet(),
 	}
 }
 

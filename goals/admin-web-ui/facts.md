@@ -19,7 +19,7 @@ Checked against `main` at `3720fc4` on 2026-12-25. Line numbers can move; find t
 - **Hub**: `hub.mu` guards `rooms`. `room.live` maps the client ID to a `member`; `member.ws` is true for a websocket and false for a join stream. A `-post` mount uses the join stream. `room.hold` has mounts that left in the last 8 s; they are not connected.
 - **Evictions**: `hub.evict` also keeps the change for a mount in its 8 s hold. On the mount, `kernel.drop` drops the parent listing, the cached small file, and the kernel entry for that name.
 - **Inode map**: `names.byPath` maps a path to its inode number. A path that no call has touched has no number. `Tree.assign` creates one; a listing for the page MUST NOT call it, or browsing makes the map grow.
-- **No number means no eviction**: a mount knows a directory only by its number, so a parent with no number is in no mount's cache.
+- **No number means no eviction**: a mount knows a directory only by its number, so a parent with no number is in no mount's cache. An upload gives its directory a number, so that it can follow a rename.
 - **Path rules**: `OpenReadOnly` and `openNSRoot` (`internal/local/path.go:162`, `:186`) open inside `data/<ns>` through `os.Root`. `oneName` checks one file name. `under` refuses a path that climbs out.
 - **Spelling on a Mac**: `storedRel` and `storedPath` give the spelling that the volume stores. The inode map uses that spelling. On Linux both return the path unchanged.
 - **Rename rules**: `rename` (`internal/local/dir.go:519`) calls `renameAt`, then `forget` and `shift`. A replaced file loses its old inode number. `wire.RenameNoReplace` works on Linux and macOS through `renameAt`.
@@ -71,8 +71,8 @@ func (h *hub) snapshot() map[string][]clientInfo
 
 1. Only `internal/local` touches the filesystem. The five packages stay five. `go.mod` does not change.
 2. File bytes stream to a temporary file in the target directory **without** `Tree.op`. The write lock covers only the publish step: rename, `forget`, and the lookup of the parent number.
-3. The temporary file has a random name with the prefix `.fs-relay-upload-`, is created with `O_EXCL`, and is removed on each failure. A mount can see it during the upload. A server crash can leave it behind; say so in `SPEC.md`.
-4. The publish step follows the rules of `rename`. A new file gets mode 0644 less the umask. A replaced file keeps its permission bits.
+3. The temporary file has a random name with the prefix `.fs-relay-upload-`, is created with `O_EXCL`, and is removed on each failure. A mount can see it during the upload, so its name is evicted at the end. A server crash can leave it behind; say so in `SPEC.md`.
+4. The publish step follows the rules of `rename`. A new file gets mode 0644 less the umask. A replaced file keeps the permission bits that it has at the publish step.
 5. A target name that is a directory is refused. With `replace`, a target that is a link is replaced as a link; the server does not write through it.
 6. The cookie value is an expiry time and an HMAC under the admin token with its own prefix, so a client signature is never a valid cookie. A server restart with the same admin token keeps the session. A new one ends it.
 7. The cookie has `Secure` when the request came over TLS or has `X-Forwarded-Proto: https`.

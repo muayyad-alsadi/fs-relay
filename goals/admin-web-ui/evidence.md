@@ -2,7 +2,7 @@
 
 Verdict: PASS
 
-Host: Linux 7.3.9, Go 1.26, Google Chrome (headless), 2026-12-25. Branch `admin-web-ui`.
+Host: Linux 7.3.9, Go 1.27.5, Google Chrome (headless), 2026-12-25. Branch `admin-web-ui`.
 
 The verdict covers Linux. No Mac was used; see "Not run".
 
@@ -15,8 +15,6 @@ The verdict covers Linux. No Mac was used; see "Not run".
 | `just complexity internal/local`, `just complexity cmd/fs-relay` | highest new function: 13 (bar 15) |
 | `just bench . ./cmd/fs-relay 5`, before and after | no slower; table below |
 | `sila gate --pre-commit` | 1 failure, `changelog`: it wants an edit of `CHANGELOG.md`. `AGENTS.md` forbids that edit and asks for a fragment, which is in this change |
-
-Lint also lists two new functions with 6 parameters (its bar is 5): `WriteFileRel` and `publishUpload`. These rows do not gate.
 
 | Benchmark (median of 5) | Before | After |
 |---|---:|---:|
@@ -47,7 +45,7 @@ The benchmarks ran on the first version. The admin token change does not touch t
 
 ## Browser and Mount Run (A10, A11)
 
-A script drove Chrome against a real server with two real mounts of one namespace, one over the websocket and one with `-post`. The script is not in the repo. 31 of 31 checks passed:
+A script drove Chrome against a real server with two real mounts of one namespace, one over the websocket and one with `-post`. The script is not in the repo. 45 of 45 checks passed on the last run:
 
 - Sign-in: the mount token is refused; sign-in works by keyboard; a script in the page cannot read the token; after sign-out the session is gone.
 - Mounts: both are listed, as WebSocket and POST.
@@ -57,6 +55,8 @@ A script drove Chrome against a real server with two real mounts of one namespac
 - Upload of a new file with a space, `&`, and a non-ASCII letter in its name; the prompt before a replace; "keep" leaves the old bytes.
 - Both mounts read the new file and the replaced bytes within 10 ms of the upload.
 - A 300 MiB upload with progress. Peak server memory: 16 to 19 MiB.
+- After the reviews: a new first namespace does not change the open one; a slow old listing is dropped; two clicks on "Show more" add one page; a reload on a deleted directory keeps the session and links back; the replace prompt opens in a directory whose name is not UTF-8.
+- Both mounts drop the temporary name after a cut upload. A `SIGTERM` during 20 open uploads leaves no temporary file.
 - No sideways scroll at 375 px. No script error and no policy error. No temporary file left.
 
 The first run found one fault: the content policy blocked the empty page icon. It is fixed, and the last run is clean.
@@ -69,7 +69,9 @@ The first run found one fault: the content policy blocked the empty page icon. I
 
 ## Open for Review
 
-The user answered D1 (a separate admin token, kept in a cookie) and D2 (on by default, `-no-ui` turns it off) on 2026-12-25. Both are built. The code has no independent review yet.
+The user answered D1 (a separate admin token, kept in a cookie) and D2 (on by default, `-no-ui` turns it off) on 2026-12-25. Both are built. CodeRabbit and a `preflight-deep-diff` review read the code on PR #61. Their findings are fixed, with these tests: `TestUploadKeepsMode`, `TestUploadForgetsTemp`, `TestUploadLosesDirectory`, `TestWriteFileRelChanges`, `TestUIUploadReportsTemp`, `TestUIUploadStops`, `TestUILoginStalls`, `TestTokenFileOwner`, `TestUILinks`, `TestUIDownload`, and the browser run.
+
+Left as they are: `serveRoot` keeps its boolean parameter, because a second change of `handler` on this branch gates in `just lint`. The router keeps its own token reader.
 
 ## Memory Writes
 
