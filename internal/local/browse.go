@@ -196,13 +196,19 @@ func (t *Tree) WriteFileRel(ctx context.Context, up Upload, r io.Reader) (change
 	if err != nil {
 		return nil, err
 	}
+	wantInfo, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		changes, cleanErr := t.discard(d, tmp, nil)
+		return changes, errors.Join(err, cleanErr)
+	}
 	if err = spool(ctx, f, r); err == nil {
-		changes, err = t.publishUpload(d, tmp, up)
+		changes, err = t.publishUpload(ctx, d, tmp, wantInfo, up)
 	}
 	if err == nil {
 		return changes, nil
 	}
-	changes, cleanErr := t.discard(d, tmp)
+	changes, cleanErr := t.discard(d, tmp, wantInfo)
 	return changes, errors.Join(err, cleanErr)
 }
 
@@ -229,10 +235,31 @@ func (t *Tree) enterUploadDir(ns, dir string) (uploadDir, error) {
 	return uploadDir{root: root, ns: ns, rel: rel, ino: t.assign(ns, rel)}, nil
 }
 
-// discard removes the temporary file of a failed upload.
-func (t *Tree) discard(d uploadDir, tmp string) ([]wire.Change, error) {
+// sameStaging verifies that tmp still refers to the same file created for this upload.
+func sameStaging(root *os.Root, tmp string, want os.FileInfo) error {
+	if want == nil {
+		return nil
+	}
+	got, err := root.Lstat(tmp)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(want, got) {
+		return syscall.ESTALE
+	}
+	return nil
+}
+
+// discard removes the temporary file of a failed upload when it still matches want.
+func (t *Tree) discard(d uploadDir, tmp string, want os.FileInfo) ([]wire.Change, error) {
 	t.op.Lock()
 	defer t.op.Unlock()
+	if err := sameStaging(d.root, tmp, want); err != nil {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESTALE) {
+			return nil, nil
+		}
+		return nil, err
+	}
 	if err := d.root.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
 		dir, relErr := t.relOf(d.ns, d.ino)
 		if relErr != nil {
@@ -292,7 +319,7 @@ func spool(ctx context.Context, f *os.File, r io.Reader) error {
 func copySteps(ctx context.Context, f *os.File, r io.Reader) error {
 	for {
 		if err := ctx.Err(); err != nil {
-			return err
+			return context.Cause(ctx)
 		}
 		_, err := io.CopyN(f, r, uploadStep)
 		if errors.Is(err, io.EOF) {
@@ -306,10 +333,16 @@ func copySteps(ctx context.Context, f *os.File, r io.Reader) error {
 
 // publishUpload gives tmp its final name under the tree's write lock, by the
 // rules of rename: a replaced file loses its inode.
-func (t *Tree) publishUpload(d uploadDir, tmp string, up Upload) ([]wire.Change, error) {
+func (t *Tree) publishUpload(ctx context.Context, d uploadDir, tmp string, want os.FileInfo, up Upload) ([]wire.Change, error) {
 	t.op.Lock()
 	defer t.op.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, context.Cause(ctx)
+	}
 	if err := t.stillAt(d); err != nil {
+		return nil, err
+	}
+	if err := sameStaging(d.root, tmp, want); err != nil {
 		return nil, err
 	}
 	if err := keepMode(d.root, tmp, up.Name); err != nil {

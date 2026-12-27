@@ -292,14 +292,24 @@ func (s *Socket) send(ctx context.Context, b []byte) error {
 	if conn == nil {
 		return errors.New("connection lost")
 	}
-	s.wmu.Lock()
-	defer s.wmu.Unlock()
-	if err := ctx.Err(); err != nil {
+	done := make(chan error, 1)
+	go func() {
+		s.wmu.Lock()
+		defer s.wmu.Unlock()
+		if err := ctx.Err(); err != nil {
+			done <- err
+			return
+		}
+		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wire.Stall)
+		defer cancel()
+		done <- conn.Write(writeCtx, websocket.MessageBinary, b)
+	}()
+	select {
+	case err := <-done:
 		return err
+	case <-ctx.Done():
+		return ctx.Err()
 	}
-	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wire.Stall)
-	defer cancel()
-	return conn.Write(writeCtx, websocket.MessageBinary, b)
 }
 
 func (s *Socket) wait(ctx context.Context, method string, ch <-chan wire.Reply, dead <-chan struct{}) (wire.Result, error) {

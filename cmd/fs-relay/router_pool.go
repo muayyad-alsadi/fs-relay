@@ -27,6 +27,7 @@ type halfReservation struct {
 type halfFlow struct {
 	backend      *routerBackend
 	clientKey    string
+	gen          uint64
 	rawExpiresAt time.Time
 	rawPending   bool
 	streamOpen   bool
@@ -111,6 +112,7 @@ type routerPool struct {
 
 	mu           sync.Mutex
 	nextResID    uint64
+	nextGen      uint64
 	reservations map[uint64]halfReservation
 	flows        map[string]*halfFlow
 }
@@ -182,39 +184,44 @@ func (p *routerPool) reserveHalfFlow(clientKey string) (uint64, error) {
 }
 
 // bindHalfFlow converts an unexpired reservation into a live flow binding.
-// Returns false if the reservation already expired.
-func (p *routerPool) bindHalfFlow(resID uint64, signedID, clientKey string, b *routerBackend) bool {
+// Returns the stream ownership generation and false if the reservation expired.
+func (p *routerPool) bindHalfFlow(resID uint64, signedID, clientKey string, b *routerBackend) (uint64, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := p.now()
 	p.pruneLocked(now)
 	if _, ok := p.reservations[resID]; !ok {
-		return false
+		return 0, false
 	}
 	delete(p.reservations, resID)
+	p.nextGen++
+	gen := p.nextGen
 	p.flows[signedID] = &halfFlow{
 		backend:      b,
 		clientKey:    clientKey,
+		gen:          gen,
 		rawExpiresAt: now.Add(p.halfTTL),
 		rawPending:   true,
 		streamOpen:   true,
 	}
-	return true
+	return gen, true
 }
 
-// reconnectFlow returns the existing healthy backend for a client reconnecting
-// within the short grace window, re-opening its stream binding.
-func (p *routerPool) reconnectFlow(signedID string) (*routerBackend, bool) {
+// reconnectFlow returns the existing healthy backend and a fresh stream
+// ownership generation for a client reconnecting within the grace window.
+func (p *routerPool) reconnectFlow(signedID string) (*routerBackend, uint64, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := p.now()
 	p.pruneLocked(now)
 	f, ok := p.flows[signedID]
 	if !ok || !p.isHealthy(f.backend, now.UnixNano()) {
-		return nil, false
+		return nil, 0, false
 	}
+	p.nextGen++
+	f.gen = p.nextGen
 	f.streamOpen = true
-	return f.backend, true
+	return f.backend, f.gen, true
 }
 
 // matchFlow pairs a follow-up /raw request with its router-chosen backend.
@@ -268,8 +275,9 @@ func (p *routerPool) pickForClient(signedID string) *routerBackend {
 }
 
 // closeFlow marks a bound stream closed and starts its short reconnect grace
-// window; when signedID is empty it cancels the pending reservation instead.
-func (p *routerPool) closeFlow(signedID string, resID uint64) {
+// window when gen still matches the active stream owner; when signedID is empty
+// it cancels the pending reservation instead.
+func (p *routerPool) closeFlow(signedID string, resID, gen uint64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if resID != 0 {
@@ -279,7 +287,7 @@ func (p *routerPool) closeFlow(signedID string, resID uint64) {
 		return
 	}
 	f, ok := p.flows[signedID]
-	if !ok {
+	if !ok || (gen != 0 && f.gen != gen) {
 		return
 	}
 	f.streamOpen = false

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -226,10 +227,16 @@ func attachment(name string) string {
 	return "attachment"
 }
 
-// bodyStop ends the read of a request body when the server stops.
-type bodyStop struct{ *http.ResponseController }
+// bodyStop ends the read of a request body and cancels publication when the server stops.
+type bodyStop struct {
+	rc     *http.ResponseController
+	cancel func()
+}
 
-func (b *bodyStop) Close() error { return b.SetReadDeadline(time.Unix(1, 0)) }
+func (b *bodyStop) Close() error {
+	b.cancel()
+	return b.rc.SetReadDeadline(time.Unix(1, 0))
+}
 
 func (u *adminUI) upload(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -237,17 +244,25 @@ func (u *adminUI) upload(w http.ResponseWriter, r *http.Request) {
 	if q.Get("replace") == "1" {
 		flags = 0
 	}
-	stop := &bodyStop{http.NewResponseController(w)}
+	upCtx, cancel := context.WithCancelCause(r.Context())
+	defer cancel(nil)
+	stop := &bodyStop{
+		rc:     http.NewResponseController(w),
+		cancel: func() { cancel(os.ErrDeadlineExceeded) },
+	}
 	u.hub.uploads.add(stop)
 	defer u.hub.uploads.remove(stop)
 	ns := q.Get("ns")
 	up := local.Upload{NS: ns, Dir: q.Get("dir"), Name: q.Get("name"), Flags: flags}
-	changes, err := u.tree.WriteFileRel(r.Context(), up, r.Body)
+	changes, err := u.tree.WriteFileRel(upCtx, up, r.Body)
 	u.hub.evict(ns, changes)
 	if errors.Is(err, local.ErrLeftBehind) {
 		log.Printf("fs-relay: upload to namespace %s: %v", ns, err)
 	}
 	if err != nil {
+		if errors.Is(context.Cause(upCtx), os.ErrDeadlineExceeded) {
+			err = os.ErrDeadlineExceeded
+		}
 		writeUIErr(w, err)
 		return
 	}

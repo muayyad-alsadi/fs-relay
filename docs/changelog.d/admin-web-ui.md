@@ -5,4 +5,4 @@
 
 ### Changed
 
-- The server refuses a `-token-file` that belongs to another user. The owner must be root or the user that runs `fs-relay`. If you start the server with `sudo` and your own token file, give the file to root first: `sudo chown root <file>`.
+- The server refuses a `-token-file` that belongs to another user. The owner must be root or the user that runs `fs-relay`. If you start the server with `sudo` and your own token file, give the server's file to root (`sudo chown root <file>`) and keep a separate user-owned mode-0600 copy for `fs-relay-bind -token-file`; do not point the mount at the root-owned file.

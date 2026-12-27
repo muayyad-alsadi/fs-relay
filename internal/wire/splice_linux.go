@@ -80,6 +80,11 @@ func spliceStep(rfd, wfd, rem int) (moved int, retry bool, err error) {
 }
 
 func copyFallback(ctx context.Context, rfd, wfd, rem int) error {
+	restore, err := ensureNonblock(wfd)
+	if err != nil {
+		return err
+	}
+	defer restore()
 	size := min(rem, spliceFallbackBuf)
 	buf := make([]byte, size)
 	for rem > 0 {
@@ -119,9 +124,26 @@ func readChunk(ctx context.Context, rfd int, buf []byte) (int, error) {
 	}
 }
 
+func ensureNonblock(fd int) (func(), error) {
+	flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)
+	if err != nil {
+		return nil, err
+	}
+	if flags&unix.O_NONBLOCK != 0 {
+		return func() {}, nil
+	}
+	if _, err := unix.FcntlInt(uintptr(fd), unix.F_SETFL, flags|unix.O_NONBLOCK); err != nil {
+		return nil, err
+	}
+	return func() { _, _ = unix.FcntlInt(uintptr(fd), unix.F_SETFL, flags) }, nil
+}
+
 func writeChunk(ctx context.Context, wfd int, data []byte) error {
 	stall := 0
 	for len(data) > 0 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		ready, err := waitSocket(ctx, wfd, unix.POLLOUT)
 		if err != nil {
 			return err

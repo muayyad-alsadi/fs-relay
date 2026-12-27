@@ -185,3 +185,21 @@ func TestDecodeRequestInodesRoundTrip(t *testing.T) {
 		t.Fatalf("got inodes %v", req.Params.Inodes)
 	}
 }
+
+func TestCompareSemverPrereleaseNumeric(t *testing.T) {
+	cases := []struct {
+		cur, latest string
+		want        int
+	}{
+		{"v1.0.0-rc.2", "v1.0.0-rc.10", -1},
+		{"v1.0.0-rc.10", "v1.0.0-rc.2", 1},
+		{"v1.0.0-rc.2", "v1.0.0", -1},
+		{"v1.0.0", "v1.0.0-rc.2", 1},
+		{"v1.0.0-1", "v1.0.0-alpha", -1},
+	}
+	for _, tc := range cases {
+		if got := CompareSemver(tc.cur, tc.latest); got != tc.want {
+			t.Errorf("CompareSemver(%q, %q) = %d, want %d", tc.cur, tc.latest, got, tc.want)
+		}
+	}
+}

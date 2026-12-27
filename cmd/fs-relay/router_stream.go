@@ -26,13 +26,14 @@ type routerFlow struct {
 	ckey     string
 	signedID string
 	resID    uint64
+	gen      uint64
 	closed   bool
 }
 
 func (rt *router) openFlow(ckey, cid string) (*routerFlow, int, error) {
 	if cid != "" && clientSigned(rt.cfg.backendToken, cid) {
-		if b, ok := rt.pool.reconnectFlow(cid); ok {
-			return &routerFlow{pool: rt.pool, backend: b, ckey: ckey, signedID: cid}, 0, nil
+		if b, gen, ok := rt.pool.reconnectFlow(cid); ok {
+			return &routerFlow{pool: rt.pool, backend: b, ckey: ckey, signedID: cid, gen: gen}, 0, nil
 		}
 		if len(rt.pool.backends) > 1 {
 			return nil, http.StatusConflict, fmt.Errorf("session backend unavailable; remount required")
@@ -44,7 +45,7 @@ func (rt *router) openFlow(ckey, cid string) (*routerFlow, int, error) {
 	}
 	b := rt.pool.pick()
 	if b == nil {
-		rt.pool.closeFlow("", resID)
+		rt.pool.closeFlow("", resID, 0)
 		return nil, http.StatusBadGateway, fmt.Errorf("no healthy backends")
 	}
 	return &routerFlow{pool: rt.pool, backend: b, ckey: ckey, resID: resID}, 0, nil
@@ -54,10 +55,15 @@ func (f *routerFlow) bind(signedID string) bool {
 	if f.resID == 0 {
 		return true
 	}
-	if signedID == "" || !f.pool.bindHalfFlow(f.resID, signedID, f.ckey, f.backend) {
+	if signedID == "" {
+		return false
+	}
+	gen, ok := f.pool.bindHalfFlow(f.resID, signedID, f.ckey, f.backend)
+	if !ok {
 		return false
 	}
 	f.signedID = signedID
+	f.gen = gen
 	f.resID = 0
 	return true
 }
@@ -67,7 +73,7 @@ func (f *routerFlow) Close() {
 		return
 	}
 	f.closed = true
-	f.pool.closeFlow(f.signedID, f.resID)
+	f.pool.closeFlow(f.signedID, f.resID, f.gen)
 }
 
 func (rt *router) serveRouterJoin(w http.ResponseWriter, r *http.Request, ns, client string, body []byte) {

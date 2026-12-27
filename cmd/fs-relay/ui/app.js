@@ -157,6 +157,7 @@ function showListing(page) {
   $("crumbs").replaceChildren(...page.crumbs.map((c) => link(c.name, pageLink(c.href))));
   $("crumbs").lastElementChild.setAttribute("aria-current", "page");
   $("empty").hidden = page.items.length > 0;
+  $("more").disabled = false;
   addRows(page);
 }
 
@@ -199,6 +200,8 @@ function size(bytes) {
 
 async function showMore() {
   const from = listing;
+  if (!from || from.loading) return;
+  from.loading = true;
   $("more").disabled = true;
   try {
     const page = await (await call(from.next)).json();
@@ -206,7 +209,8 @@ async function showMore() {
     from.next = page.next;
     addRows(page);
   } finally {
-    $("more").disabled = false;
+    from.loading = false;
+    if (listing === from) $("more").disabled = false;
   }
 }
 

@@ -33,10 +33,35 @@ func CompareSemver(cur, latest string) int {
 }
 
 func comparePrerelease(a, b string) int {
-	if a != "" && b == "" {
+	if a == b {
+		return 0
+	}
+	if a == "" {
+		return 1
+	}
+	if b == "" {
 		return -1
 	}
-	if a == "" && b != "" {
+	pa, pb := strings.Split(a, "."), strings.Split(b, ".")
+	for i := range min(len(pa), len(pb)) {
+		if c := comparePreIdent(pa[i], pb[i]); c != 0 {
+			return c
+		}
+	}
+	return cmp.Compare(len(pa), len(pb))
+}
+
+func comparePreIdent(a, b string) int {
+	na, errA := strconv.Atoi(a)
+	nb, errB := strconv.Atoi(b)
+	numA, numB := errA == nil && na >= 0, errB == nil && nb >= 0
+	if numA && numB {
+		return cmp.Compare(na, nb)
+	}
+	if numA != numB {
+		if numA {
+			return -1
+		}
 		return 1
 	}
 	return cmp.Compare(a, b)
