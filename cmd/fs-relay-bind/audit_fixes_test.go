@@ -4,17 +4,22 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
+	"fs-relay/internal/client"
 	"fs-relay/internal/wire"
 
+	"github.com/coder/websocket"
 	"github.com/hanwen/go-fuse/v2/fuse"
 )
 
@@ -147,4 +152,75 @@ func TestBindUpdateSkipsDowngrade(t *testing.T) {
 	if err != nil || hits != 1 || !strings.Contains(out.String(), "already up to date") {
 		t.Fatalf("err=%v hits=%d out=%q", err, hits, out.String())
 	}
+}
+
+func TestWatchSocketRefusal(t *testing.T) {
+	t.Run("normal close does not exit", func(t *testing.T) {
+		var attempts atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			attempts.Add(1)
+			conn, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer conn.Close(websocket.StatusNormalClosure, "")
+			hello, _ := wire.MarshalPub(wire.Pub{Client: "cid-1"})
+			_ = conn.Write(r.Context(), websocket.MessageBinary, hello)
+			_, _, _ = conn.Read(r.Context())
+		}))
+		t.Cleanup(srv.Close)
+
+		sock, err := client.Dial(context.Background(), srv.URL, "demo", "0123456789abcdef")
+		if err != nil {
+			t.Fatalf("Dial: %v", err)
+		}
+		fatal := make(chan error, 1)
+		done := make(chan struct{})
+		go func() {
+			watchSocketRefusal(sock, func(err error) { fatal <- err })
+			close(done)
+		}()
+		_ = sock.Close()
+		<-done
+		select {
+		case err := <-fatal:
+			t.Fatalf("unexpected fatal on normal close: %v", err)
+		default:
+		}
+	})
+
+	t.Run("server refusal invokes fatal callback", func(t *testing.T) {
+		var attempts atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if attempts.Add(1) > 1 {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":{"code":401,"message":"token expired"}}`))
+				return
+			}
+			conn, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			hello, _ := wire.MarshalPub(wire.Pub{Client: "cid-2"})
+			_ = conn.Write(r.Context(), websocket.MessageBinary, hello)
+			_ = conn.Close(websocket.StatusGoingAway, "drop")
+		}))
+		t.Cleanup(srv.Close)
+
+		sock, err := client.Dial(context.Background(), srv.URL, "demo", "0123456789abcdef")
+		if err != nil {
+			t.Fatalf("Dial: %v", err)
+		}
+		fatal := make(chan error, 1)
+		go watchSocketRefusal(sock, func(err error) { fatal <- err })
+		select {
+		case err := <-fatal:
+			if !errors.Is(err, client.ErrRefused) {
+				t.Fatalf("fatal err = %v, want ErrRefused", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for fatal refusal callback")
+		}
+	})
 }

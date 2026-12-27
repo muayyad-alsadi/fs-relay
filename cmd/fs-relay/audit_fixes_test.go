@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"fs-relay/internal/client"
 	"fs-relay/internal/local"
 	"fs-relay/internal/wire"
 
@@ -347,6 +348,106 @@ func TestRouterFlowLifecycleSeam(t *testing.T) {
 		t.Fatalf("reconnect failed: flow=%+v code=%d err=%v", rejoined, code, err)
 	}
 	rejoined.Close()
+
+	// #67: when the original backend is down on a multi-backend router,
+	// reconnecting with a signed client ID must fail with 409 instead of
+	// silently switching to another backend's inode table.
+	rt.pool.markDown(origBackend)
+	if _, code, err := rt.openFlow("127.0.0.1", cid); code != http.StatusConflict || err == nil {
+		t.Fatalf("cross-backend failover: code=%d err=%v, want 409", code, err)
+	}
+}
+
+func TestRouterWSAndRawProxySeams(t *testing.T) {
+	b1 := startTestBackend(t, "backend-tok", map[string][]byte{"note.txt": []byte("hello-raw-proxy")})
+	_, rsrv := startTestRouter(t, "client-tok", "backend-tok", b1.srv.URL)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Exercise serveWS -> bridgeWS -> pumpWSClient (allowed Lookup + refused Write).
+	wsURL := "ws" + strings.TrimPrefix(rsrv.URL, "http") + "/ws/docs"
+	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+		HTTPHeader: http.Header{wire.TokenHeader: {wire.TokenScheme + " client-tok"}},
+	})
+	if err != nil {
+		t.Fatalf("ws dial: %v", err)
+	}
+	defer conn.Close(websocket.StatusNormalClosure, "")
+
+	_, helloBytes, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("read hello: %v", err)
+	}
+	hello, err := wire.DecodePub(helloBytes)
+	if err != nil || hello.Client == "" {
+		t.Fatalf("decode hello: %+v, %v", hello, err)
+	}
+
+	// Lookup note.txt via WS proxy.
+	lookupMsg, err := wire.MarshalCall(1, wire.Lookup, wire.Params{Namespace: "docs", Inode: 1, Name: "note.txt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Write(ctx, websocket.MessageBinary, lookupMsg); err != nil {
+		t.Fatal(err)
+	}
+	_, repBytes, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := wire.DecodeReply(repBytes)
+	if err != nil || rep.Err != nil || rep.Result.Attr == nil {
+		t.Fatalf("lookup reply: %+v, %v", rep, err)
+	}
+
+	// Write must be refused with EROFS by pumpWSClient.
+	writeMsg, err := wire.MarshalCall(2, wire.Write, wire.Params{Namespace: "docs", Inode: rep.Result.Attr.Ino, Data: []byte("nope")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Write(ctx, websocket.MessageBinary, writeMsg); err != nil {
+		t.Fatal(err)
+	}
+	_, rep2Bytes, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep2, err := wire.DecodeReply(rep2Bytes)
+	if err != nil || rep2.Err == nil || wire.ErrnoFromWire(rep2.Err.Code) != syscall.EROFS {
+		t.Fatalf("write reply: %+v, %v, want EROFS", rep2, err)
+	}
+
+	// Open note.txt read-only via WS proxy, then exercise serveRaw -> proxyRawLoop -> forwardRawRead.
+	openMsg, err := wire.MarshalCall(3, wire.Open, wire.Params{Namespace: "docs", Inode: rep.Result.Attr.Ino, Flags: wire.OpenToWire(syscall.O_RDONLY)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Write(ctx, websocket.MessageBinary, openMsg); err != nil {
+		t.Fatal(err)
+	}
+	_, rep3Bytes, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep3, err := wire.DecodeReply(rep3Bytes)
+	if err != nil || rep3.Err != nil || rep3.Result.Fh == 0 {
+		t.Fatalf("open reply: %+v, %v", rep3, err)
+	}
+
+	raw, err := client.DialRawWithClient(ctx, rsrv.URL, "docs", "client-tok", hello.Client)
+	if err != nil {
+		t.Fatalf("DialRawWithClient: %v", err)
+	}
+	defer raw.Close()
+	buf := make([]byte, 32)
+	n, err := raw.ReadInto(ctx, rep.Result.Attr.Ino, rep3.Result.Fh, 0, buf)
+	if err != nil {
+		t.Fatalf("raw.Read through router: %v", err)
+	}
+	if string(buf[:n]) != "hello-raw-proxy" {
+		t.Fatalf("raw.Read = %q, want %q", buf[:n], "hello-raw-proxy")
+	}
 }
 
 func postRouterFS(t *testing.T, target, token string, body []byte) (*http.Response, []byte) {

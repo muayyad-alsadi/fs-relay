@@ -34,6 +34,9 @@ func (rt *router) openFlow(ckey, cid string) (*routerFlow, int, error) {
 		if b, ok := rt.pool.reconnectFlow(cid); ok {
 			return &routerFlow{pool: rt.pool, backend: b, ckey: ckey, signedID: cid}, 0, nil
 		}
+		if len(rt.pool.backends) > 1 {
+			return nil, http.StatusConflict, fmt.Errorf("session backend unavailable; remount required")
+		}
 	}
 	resID, err := rt.pool.reserveHalfFlow(ckey)
 	if err != nil {

@@ -235,5 +235,15 @@ func openSocket(url, ns, token string) (caller, <-chan wire.Change, func(), erro
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	go watchSocketRefusal(sock, func(err error) {
+		log.Fatalf("fs-relay-bind: %v", err)
+	})
 	return sock, sock.Events(), func() { _ = sock.Close() }, nil
+}
+
+func watchSocketRefusal(sock *client.Socket, onFatal func(error)) {
+	<-sock.Done()
+	if err := sock.Err(); errors.Is(err, client.ErrRefused) {
+		onFatal(err)
+	}
 }
