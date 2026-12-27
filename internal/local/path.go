@@ -22,6 +22,9 @@ func oneName(name string) error {
 	if name == "" {
 		return wire.ErrParams
 	}
+	if len(name) > maxNameLen {
+		return syscall.ENAMETOOLONG
+	}
 	if name == "." || name == ".." || strings.Contains(name, "/") || strings.ContainsRune(name, 0) {
 		return syscall.EINVAL
 	}

@@ -116,7 +116,7 @@ func moveN(t *testing.T, pipe *Pipe, n int) error {
 	defer cancel()
 	ch := make(chan error, 1)
 	go func() {
-		ch <- SpliceMove(ctx, fds[1], pipe.WriteFd(), n, fds[1], unix.POLLIN)
+		ch <- wire.SpliceMove(ctx, fds[1], pipe.WriteFd(), n, fds[1], unix.POLLIN)
 	}()
 	select {
 	case err := <-ch:
@@ -157,7 +157,7 @@ func TestSpliceMoveWaits(t *testing.T) {
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := SpliceMove(ctx, fds[1], pipe.WriteFd(), len(body), fds[1], unix.POLLIN); err != nil {
+	if err := wire.SpliceMove(ctx, fds[1], pipe.WriteFd(), len(body), fds[1], unix.POLLIN); err != nil {
 		t.Fatal(err)
 	}
 	<-done
@@ -172,5 +172,57 @@ func TestSpliceMoveWaits(t *testing.T) {
 	}
 	if !bytes.Equal(got, body) {
 		t.Fatal("mismatch")
+	}
+}
+
+func TestSpliceMoveSmallChunksFallback(t *testing.T) {
+	fds := nonblockSocketpair(t)
+	defer unix.Close(fds[0])
+	defer unix.Close(fds[1])
+
+	pipe, err := NewPipe(4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pipe.Close()
+
+	const total = 128 << 10
+	want := make([]byte, total)
+	for i := range want {
+		want[i] = byte(i*31 + 7)
+	}
+
+	go func() {
+		for off := 0; off < len(want); {
+			end := min(off+1448, len(want))
+			writeAll(fds[0], want[off:end])
+			off = end
+		}
+	}()
+
+	gotCh := make(chan []byte, 1)
+	go func() {
+		buf := make([]byte, 0, total)
+		tmp := make([]byte, 8192)
+		for len(buf) < total {
+			n, rerr := unix.Read(pipe.ReadFd(), tmp)
+			if n > 0 {
+				buf = append(buf, tmp[:n]...)
+			}
+			if rerr != nil && !errors.Is(rerr, syscall.EINTR) && !errors.Is(rerr, syscall.EAGAIN) {
+				break
+			}
+		}
+		gotCh <- buf
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := wire.SpliceMove(ctx, fds[1], pipe.WriteFd(), total, fds[1], unix.POLLIN); err != nil {
+		t.Fatalf("SpliceMove small chunks: %v", err)
+	}
+	got := <-gotCh
+	if !bytes.Equal(got, want) {
+		t.Fatalf("transferred %d bytes (mismatch)", len(got))
 	}
 }

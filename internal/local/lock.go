@@ -79,15 +79,11 @@ func (o *lockOwner) hasFH(fh uint64) bool {
 // lockRec is one inode's lock state. It is allocated on the first lock and
 // lives as long as the inode.
 type lockRec struct {
-	shared    uint32
 	pendingR  uint32
 	overflow  uint32 // non-canonical spans, any type
-	overflowW uint32 // non-canonical write spans
 	reserved  lockKey
 	pending   lockKey
 	exclusive lockKey
-	flockX    lockKey
-	flockS    uint32
 	owners    []lockOwner
 	waiters   []lockWaiter
 	pool      [][]lockSpan
@@ -242,39 +238,46 @@ func (o *lockOwner) canonicalOnly() bool {
 	return true
 }
 
+func heldByOther(holder, self lockKey) bool {
+	return holder != (lockKey{}) && holder != self
+}
+
+// sqliteFastConflict resolves canonical SQLite byte-range conflicts when no
+// non-canonical spans exist. handled is false when a full owner scan is needed.
+func (r *lockRec) sqliteFastConflict(self lockKey, start, end uint64, typ uint32) (blocked, handled bool) {
+	if start == pendingByte && end == pendingByte {
+		if heldByOther(r.pending, self) {
+			return true, true
+		}
+		if typ == wire.LockRead || r.pendingR == 0 {
+			return false, true
+		}
+		return false, false
+	}
+	if typ == wire.LockRead && start == sharedStart && end == sharedEnd {
+		return heldByOther(r.exclusive, self), true
+	}
+	if typ == wire.LockWrite && start == reservedByte && end == reservedByte {
+		return heldByOther(r.reserved, self), true
+	}
+	return false, false
+}
+
 // conflicts reports whether another owner blocks this request.
 func (r *lockRec) conflicts(self lockKey, start, end uint64, typ uint32) bool {
 	if r.overflow == 0 {
-		switch {
-		case typ == wire.LockRead && start == pendingByte && end == pendingByte:
-			return r.pending != (lockKey{}) && r.pending != self
-		case typ == wire.LockRead && start == sharedStart && end == sharedEnd:
-			return r.exclusive != (lockKey{}) && r.exclusive != self
-		case typ == wire.LockWrite && start == reservedByte && end == reservedByte:
-			return r.reserved != (lockKey{}) && r.reserved != self
-		case typ == wire.LockWrite && start == pendingByte && end == pendingByte:
-			if r.pending != (lockKey{}) && r.pending != self {
-				return true
-			}
-			if r.pendingR == 0 {
-				return false
-			}
+		if blocked, handled := r.sqliteFastConflict(self, start, end, typ); handled {
+			return blocked
 		}
 	}
-	for i := range r.owners {
-		if r.owners[i].key == self {
-			continue
-		}
-		for _, s := range r.owners[i].spans {
-			if !overlap(s.start, s.end, start, end) {
-				continue
-			}
-			if s.typ == wire.LockWrite || typ == wire.LockWrite {
-				return true
-			}
-		}
-	}
-	return false
+	_, found := r.blocker(self, start, end, typ)
+	return found
+}
+
+// replaceSpan removes any existing overlap on [start, end] and appends the new span.
+func (o *lockOwner) replaceSpan(start, end uint64, typ uint32, pid uint32) {
+	o.trim(start, end)
+	o.spans = append(o.spans, lockSpan{start: start, end: end, typ: typ, pid: pid})
 }
 
 // put takes [start, end] for one owner, replacing that owner's own overlap.
@@ -293,50 +296,51 @@ func (r *lockRec) put(key lockKey, fh uint64, start, end uint64, typ uint32, pid
 
 // apply updates canonical SQLite lock counters in place without a full recount.
 func (r *lockRec) apply(o *lockOwner, start, end uint64, typ uint32, pid uint32) {
-	switch {
-	case start == pendingByte && typ == wire.LockRead:
-		t, ok := o.exact(start, end)
-		if ok && t == wire.LockWrite {
-			o.trim(start, end)
-			if r.pending == o.key {
-				r.pending = lockKey{}
-			}
-			o.spans = append(o.spans, lockSpan{start: start, end: end, typ: typ, pid: pid})
-			r.pendingR++
-			r.wake = true
-			return
-		}
-		if !ok {
-			o.spans = append(o.spans, lockSpan{start: start, end: end, typ: typ, pid: pid})
-			r.pendingR++
-		}
-	case start == pendingByte && typ == wire.LockWrite:
-		o.trim(start, end)
-		o.spans = append(o.spans, lockSpan{start: start, end: end, typ: typ, pid: pid})
-		r.pending = o.key
-	case start == reservedByte:
-		o.trim(start, end)
-		o.spans = append(o.spans, lockSpan{start: start, end: end, typ: typ, pid: pid})
+	switch start {
+	case pendingByte:
+		r.applyPending(o, typ, pid)
+	case reservedByte:
+		o.replaceSpan(start, end, typ, pid)
 		r.reserved = o.key
-	case start == sharedStart && typ == wire.LockRead:
-		if r.exclusive == o.key {
-			o.trim(start, end)
-			r.exclusive = lockKey{}
-			r.wake = true
+	case sharedStart:
+		r.applyShared(o, typ, pid)
+	}
+}
+
+func (r *lockRec) applyPending(o *lockOwner, typ uint32, pid uint32) {
+	if typ == wire.LockWrite {
+		o.replaceSpan(pendingByte, pendingByte, typ, pid)
+		r.pending = o.key
+		return
+	}
+	cur, ok := o.exact(pendingByte, pendingByte)
+	if ok && cur == wire.LockRead {
+		return
+	}
+	if ok && cur == wire.LockWrite {
+		o.trim(pendingByte, pendingByte)
+		if r.pending == o.key {
+			r.pending = lockKey{}
 		}
-		if _, ok := o.exact(start, end); !ok {
-			o.spans = append(o.spans, lockSpan{start: start, end: end, typ: typ, pid: pid})
-			r.shared++
-		}
-	case start == sharedStart && typ == wire.LockWrite:
-		if t, ok := o.exact(start, end); ok {
-			o.trim(start, end)
-			if t == wire.LockRead {
-				r.shared--
-			}
-		}
-		o.spans = append(o.spans, lockSpan{start: start, end: end, typ: typ, pid: pid})
+		r.wake = true
+	}
+	o.spans = append(o.spans, lockSpan{start: pendingByte, end: pendingByte, typ: typ, pid: pid})
+	r.pendingR++
+}
+
+func (r *lockRec) applyShared(o *lockOwner, typ uint32, pid uint32) {
+	if typ == wire.LockWrite {
+		o.replaceSpan(sharedStart, sharedEnd, typ, pid)
 		r.exclusive = o.key
+		return
+	}
+	if r.exclusive == o.key {
+		o.trim(sharedStart, sharedEnd)
+		r.exclusive = lockKey{}
+		r.wake = true
+	}
+	if _, ok := o.exact(sharedStart, sharedEnd); !ok {
+		o.spans = append(o.spans, lockSpan{start: sharedStart, end: sharedEnd, typ: typ, pid: pid})
 	}
 }
 
@@ -364,18 +368,25 @@ func (r *lockRec) unlock(key lockKey, start, end uint64) {
 	r.wake = true
 }
 
+func (o *lockOwner) blockingSpan(start, end uint64, typ uint32) (lockSpan, bool) {
+	for _, s := range o.spans {
+		if !overlap(s.start, s.end, start, end) {
+			continue
+		}
+		if s.typ == wire.LockWrite || typ == wire.LockWrite {
+			return s, true
+		}
+	}
+	return lockSpan{}, false
+}
+
 func (r *lockRec) blocker(self lockKey, start, end uint64, typ uint32) (lockSpan, bool) {
 	for i := range r.owners {
 		if r.owners[i].key == self {
 			continue
 		}
-		for _, s := range r.owners[i].spans {
-			if !overlap(s.start, s.end, start, end) {
-				continue
-			}
-			if s.typ == wire.LockWrite || typ == wire.LockWrite {
-				return s, true
-			}
+		if s, found := r.owners[i].blockingSpan(start, end, typ); found {
+			return s, true
 		}
 	}
 	return lockSpan{}, false
@@ -384,60 +395,90 @@ func (r *lockRec) blocker(self lockKey, start, end uint64, typ uint32) (lockSpan
 // recount rebuilds the canonical counters from the owners. It runs on a
 // partial range change, not on the hot path.
 func (r *lockRec) recount() {
-	r.shared, r.pendingR = 0, 0
-	r.overflow = 0
+	r.pendingR, r.overflow = 0, 0
 	r.reserved, r.pending, r.exclusive = lockKey{}, lockKey{}, lockKey{}
 	for i := range r.owners {
+		key := r.owners[i].key
 		for _, s := range r.owners[i].spans {
-			switch {
-			case s.start == pendingByte && s.end == pendingByte && s.typ == wire.LockRead:
-				r.pendingR++
-			case s.start == pendingByte && s.end == pendingByte && s.typ == wire.LockWrite:
-				r.pending = r.owners[i].key
-			case s.start == reservedByte && s.end == reservedByte && s.typ == wire.LockWrite:
-				r.reserved = r.owners[i].key
-			case s.start == sharedStart && s.end == sharedEnd && s.typ == wire.LockRead:
-				r.shared++
-			case s.start == sharedStart && s.end == sharedEnd && s.typ == wire.LockWrite:
-				r.exclusive = r.owners[i].key
-			default:
-				r.overflow++
-			}
+			r.recountSpan(key, s)
 		}
+	}
+}
+
+func (r *lockRec) recountSpan(key lockKey, s lockSpan) {
+	switch {
+	case s.start == pendingByte && s.end == pendingByte && s.typ == wire.LockRead:
+		r.pendingR++
+	case s.start == pendingByte && s.end == pendingByte && s.typ == wire.LockWrite:
+		r.pending = key
+	case s.start == reservedByte && s.end == reservedByte && s.typ == wire.LockWrite:
+		r.reserved = key
+	case s.start == sharedStart && s.end == sharedEnd && s.typ == wire.LockRead:
+		// Canonical read span; no fast-path counter needed.
+	case s.start == sharedStart && s.end == sharedEnd && s.typ == wire.LockWrite:
+		r.exclusive = key
+	default:
+		r.overflow++
+	}
+}
+
+const (
+	flockNone      uint32 = 0
+	flockShared    uint32 = 1
+	flockExclusive uint32 = 2
+)
+
+// flockConflicts reports whether another owner holds a flock conflicting with typ.
+func (r *lockRec) flockConflicts(self lockKey, typ uint32) bool {
+	for i := range r.owners {
+		o := &r.owners[i]
+		if o.key == self || o.flock == flockNone {
+			continue
+		}
+		if typ == wire.LockWrite || o.flock == flockExclusive {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *lockRec) flockUnlock(key lockKey) {
+	o := r.find(key)
+	if o == nil {
+		return
+	}
+	if o.flock != flockNone {
+		o.flock = flockNone
+		r.wake = true
+	}
+	if o.empty() {
+		r.remove(key)
 	}
 }
 
 // flockSet acquires, downgrades, or releases a whole-file flock lock for key.
 func (r *lockRec) flockSet(key lockKey, fh uint64, typ uint32) error {
-	o := r.owner(key, fh)
 	switch typ {
 	case wire.LockUnlock:
-		o.flock = 0
-		r.wake = true
-	case wire.LockRead:
-		for i := range r.owners {
-			if r.owners[i].key != key && r.owners[i].flock == wire.LockWrite {
-				return syscall.EAGAIN
-			}
+		r.flockUnlock(key)
+		return nil
+	case wire.LockRead, wire.LockWrite:
+		if r.flockConflicts(key, typ) {
+			return syscall.EAGAIN
 		}
-		if o.flock == wire.LockWrite {
+		want := flockShared
+		if typ == wire.LockWrite {
+			want = flockExclusive
+		}
+		o := r.owner(key, fh)
+		if want == flockShared && o.flock == flockExclusive {
 			r.wake = true
 		}
-		o.flock = wire.LockRead
-	case wire.LockWrite:
-		for i := range r.owners {
-			if r.owners[i].key != key && r.owners[i].flock != 0 {
-				return syscall.EAGAIN
-			}
-		}
-		o.flock = wire.LockWrite
+		o.flock = want
+		return nil
 	default:
 		return syscall.EINVAL
 	}
-	if o.empty() {
-		r.remove(key)
-	}
-	return nil
 }
 
 // dropFH drops every owner that last named this file handle.

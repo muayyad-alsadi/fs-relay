@@ -61,7 +61,7 @@ func spliceIn(rc syscall.RawConn, wfd, n int) error {
 		return err
 	}
 	defer unix.Close(fd)
-	return local.SpliceMove(context.Background(), fd, wfd, n, fd, unix.POLLIN)
+	return wire.SpliceMove(context.Background(), fd, wfd, n, fd, unix.POLLIN)
 }
 
 func spliceOut(rc syscall.RawConn, rfd, n int) error {
@@ -70,7 +70,7 @@ func spliceOut(rc syscall.RawConn, rfd, n int) error {
 		return err
 	}
 	defer unix.Close(fd)
-	return local.SpliceMove(context.Background(), rfd, fd, n, fd, unix.POLLOUT)
+	return wire.SpliceMove(context.Background(), rfd, fd, n, fd, unix.POLLOUT)
 }
 
 func dupRaw(rc syscall.RawConn) (int, error) {

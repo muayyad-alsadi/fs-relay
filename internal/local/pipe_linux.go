@@ -1,11 +1,7 @@
 package local
 
 import (
-	"context"
-	"errors"
 	"fmt"
-	"io"
-	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -82,72 +78,4 @@ func (p *Pipe) Close() error {
 		p.w = -1
 	}
 	return err
-}
-
-// SpliceMove moves exactly n bytes from rfd to wfd. The fds are nonblocking.
-// waitFd is the socket, and waitEvents is POLLIN or POLLOUT.
-// poll(2) is level-triggered, so bytes already queued are not missed.
-func SpliceMove(ctx context.Context, rfd, wfd, n, waitFd int, waitEvents int16) error {
-	got := 0
-	stall := 0
-	for got < n {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		c, err := unix.Splice(rfd, nil, wfd, nil, n-got, unix.SPLICE_F_MOVE|unix.SPLICE_F_NONBLOCK)
-		if c > 0 {
-			got += int(c)
-			stall = 0
-		}
-		if got >= n {
-			return nil
-		}
-		if err == nil {
-			if c == 0 {
-				return io.ErrUnexpectedEOF
-			}
-			continue
-		}
-		if errors.Is(err, syscall.EINTR) {
-			continue
-		}
-		if !errors.Is(err, syscall.EAGAIN) && !errors.Is(err, syscall.EWOULDBLOCK) {
-			return err
-		}
-		ready, err := waitSocket(ctx, waitFd, waitEvents)
-		if err != nil {
-			return err
-		}
-		if !ready {
-			stall = 0
-			continue
-		}
-		stall++
-		if stall > 8 {
-			return fmt.Errorf("splice: stalled")
-		}
-	}
-	return nil
-}
-
-func waitSocket(ctx context.Context, fd int, ev int16) (bool, error) {
-	if err := ctx.Err(); err != nil {
-		return false, err
-	}
-	p := []unix.PollFd{{Fd: int32(fd), Events: ev | unix.POLLERR | unix.POLLHUP}}
-	_, err := unix.Poll(p, 100)
-	if errors.Is(err, syscall.EINTR) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	re := p[0].Revents
-	if re&(unix.POLLIN|unix.POLLOUT) != 0 {
-		return true, nil
-	}
-	if re&(unix.POLLERR|unix.POLLHUP|unix.POLLNVAL) != 0 {
-		return false, io.ErrUnexpectedEOF
-	}
-	return false, nil
 }

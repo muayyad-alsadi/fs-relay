@@ -102,10 +102,12 @@ func (rt *router) serveHealthz(w http.ResponseWriter, _ *http.Request) {
 func allowReadOnly(req wire.Request) bool {
 	switch req.Method {
 	case wire.Lookup, wire.Resolve, wire.Getattr, wire.Statfs,
-		wire.Read, wire.Reads, wire.Readdirs, wire.Flush, wire.Release,
-		wire.Opendir, wire.Readdir, wire.Releasedir, wire.Readlink,
+		wire.Read, wire.Reads, wire.Readdirs, wire.Flush,
+		wire.Opendir, wire.Readdir, wire.Readlink,
 		wire.Join, wire.Getlk:
 		return true
+	case wire.Release, wire.Releasedir:
+		return len(req.Params.Data) == 0
 	case wire.Open:
 		const mutFlags = wire.OpenAccMode | wire.OpenCreate | wire.OpenTrunc | wire.OpenAppend
 		return req.Params.Flags&mutFlags == 0
@@ -192,7 +194,7 @@ func (rt *router) serveFS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Method == wire.Join {
-		rt.serveRouterJoin(w, r, ns, body)
+		rt.serveRouterJoin(w, r, ns, req.Params.Client, body)
 		return
 	}
 	b := rt.pool.pickForClient(req.Params.Client)
@@ -267,10 +269,7 @@ func runRouter(args []string) error {
 	}
 	log.Printf("fs-relay router: listening on %s (%d backends)", listenURL(ln.Addr(), defaultRouteIP), len(cfg.backends))
 	rt := newRouter(cfg)
-	srv := &http.Server{
-		Handler:           rt.handler(),
-		ReadHeaderTimeout: 5 * time.Second,
-	}
+	srv := newHTTPServer(rt.handler())
 	srv.RegisterOnShutdown(rt.raw.closeAll)
 	return serveUntilSignal(srv, ln)
 }

@@ -4,15 +4,20 @@ import (
 	"context"
 	"sync"
 	"syscall"
+	"time"
 
 	"fs-relay/internal/wire"
 
 	"github.com/hanwen/go-fuse/v2/fuse"
 )
 
-// writeBehindMin is the send threshold before a raw connection exists.
-// It is 32 times a 4096-byte block.
-const writeBehindMin = 32 * 4096
+const (
+	// writeBehindMin is the send threshold before a raw connection exists.
+	// It is 32 times a 4096-byte block.
+	writeBehindMin = 32 * 4096
+	// flushTimeout bounds a detached flush after a caller cancels its context.
+	flushTimeout = 30 * time.Second
+)
 
 var bufPool = sync.Pool{New: func() any { return make([]byte, 0, wire.MaxWrite) }}
 
@@ -159,12 +164,15 @@ func (h *handle) flushLocked(ctx context.Context) syscall.Errno {
 	if len(h.wb.buf) == 0 {
 		return 0
 	}
-	errno := h.putLocked(ctx, h.wb.off, h.wb.buf)
+	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), flushTimeout)
+	defer cancel()
+	errno := h.putLocked(fctx, h.wb.off, h.wb.buf)
 	if errno != 0 {
 		return errno
 	}
 	h.wb.buf = h.wb.buf[:0]
 	h.clearDirty()
+	h.dropCache()
 	return 0
 }
 

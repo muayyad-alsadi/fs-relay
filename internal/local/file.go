@@ -27,8 +27,12 @@ func create(ctx context.Context, t *Tree, p wire.Params) (wire.Result, error) {
 		if mode == 0 {
 			mode = 0o644
 		}
-		f, err := os.OpenFile(abs, openFlags(p.Flags)|os.O_CREATE, mode)
+		f, err := os.OpenFile(abs, openFlags(p.Flags)|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, mode)
 		if err != nil {
+			return wire.Result{}, wrap("create", err)
+		}
+		if _, err := statRegular(f); err != nil {
+			f.Close()
 			return wire.Result{}, wrap("create", err)
 		}
 		ino := t.assign(p.Namespace, storedRel(rel, abs))
@@ -54,22 +58,24 @@ func open(ctx context.Context, t *Tree, p wire.Params) (wire.Result, error) {
 		if err != nil {
 			return wire.Result{}, wrap("open", err)
 		}
-		var st unix.Stat_t
-		if err := unix.Lstat(abs, &st); err != nil {
-			return wire.Result{}, wrap("open", err)
-		}
-		switch st.Mode & syscall.S_IFMT {
-		case syscall.S_IFDIR:
-			return wire.Result{}, wrap("open", syscall.EISDIR)
-		case syscall.S_IFLNK:
-			return wire.Result{}, wrap("open", syscall.EINVAL)
-		}
-		f, err := os.OpenFile(abs, openFlags(p.Flags), 0)
+		f, err := openRegular(abs, openFlags(p.Flags))
 		if err != nil {
 			return wire.Result{}, wrap("open", err)
 		}
 		return wire.Result{Fh: t.add(f, p.Inode)}, nil
 	})
+}
+
+func openRegular(abs string, flags int) (*os.File, error) {
+	f, err := os.OpenFile(abs, flags|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := statRegular(f); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
 }
 
 func openFlags(flags uint32) int {
@@ -121,7 +127,7 @@ func (t *Tree) source(ns string, ino, fh uint64) (*os.File, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	f, err := os.OpenFile(abs, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, err := openRegular(abs, os.O_RDONLY)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -185,7 +191,7 @@ func openCapped(t *Tree, ns string, ino uint64) (*os.File, int64, bool) {
 	if st.Mode&syscall.S_IFMT != syscall.S_IFREG || st.Size == 0 || st.Size > int64(wire.MaxPrefetch) {
 		return nil, 0, false
 	}
-	f, err := os.OpenFile(abs, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, err := openRegular(abs, os.O_RDONLY)
 	if err != nil {
 		return nil, 0, false
 	}

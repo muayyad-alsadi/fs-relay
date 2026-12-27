@@ -330,6 +330,10 @@ func paramsFrom(p *FbParams) (Params, error) {
 	if err != nil {
 		return Params{}, err
 	}
+	inodes, err := uint64sFrom("inodes", p.InodesLength(), MaxReadBatch, p.Inodes)
+	if err != nil {
+		return Params{}, err
+	}
 	return Params{
 		Namespace:   string(p.Namespace()),
 		Inode:       p.Inode(),
@@ -349,7 +353,7 @@ func paramsFrom(p *FbParams) (Params, error) {
 		GID:         p.Gid(),
 		Target:      string(p.Target()),
 		Data:        p.DataBytes(),
-		Inodes:      uint64sFrom(p.InodesLength(), p.Inodes),
+		Inodes:      inodes,
 		Client:      string(p.Client()),
 		FhOut:       p.FhOut(),
 		OffsetOut:   p.OffsetOut(),
@@ -369,8 +373,8 @@ func stringsFrom(what string, n int, at func(int) []byte) ([]string, error) {
 	if n == 0 {
 		return nil, nil
 	}
-	if n > MaxPathVector {
-		return nil, fmt.Errorf("%s: %d entries, at most %d: %w", what, n, MaxPathVector, ErrParams)
+	if err := checkVecLen(what, n, MaxPathVector); err != nil {
+		return nil, err
 	}
 	out := make([]string, n)
 	total := 0
@@ -384,15 +388,25 @@ func stringsFrom(what string, n int, at func(int) []byte) ([]string, error) {
 	return out, nil
 }
 
-func uint64sFrom(n int, at func(int) uint64) []uint64 {
+func checkVecLen(what string, n, max int) error {
+	if n < 0 || n > max {
+		return fmt.Errorf("%s: %d entries, at most %d: %w", what, n, max, ErrParams)
+	}
+	return nil
+}
+
+func uint64sFrom(what string, n, max int, at func(int) uint64) ([]uint64, error) {
 	if n == 0 {
-		return nil
+		return nil, nil
+	}
+	if err := checkVecLen(what, n, max); err != nil {
+		return nil, err
 	}
 	out := make([]uint64, n)
 	for i := range out {
 		out[i] = at(i)
 	}
-	return out
+	return out, nil
 }
 
 func decodeFBReply(buf []byte) (_ Reply, err error) {
@@ -403,7 +417,7 @@ func decodeFBReply(buf []byte) (_ Reply, err error) {
 	}
 	rp := Reply{ID: env.Id(), Client: string(env.Client()), Fault: string(env.Fault()), Release: string(env.Release())}
 	if res := env.Result(new(FbResult)); res != nil {
-		got, err := resultFrom(res)
+		got, err := resultFrom(res, len(buf))
 		if err != nil {
 			return Reply{}, err
 		}
@@ -418,7 +432,8 @@ func decodeFBReply(buf []byte) (_ Reply, err error) {
 	return rp, nil
 }
 
-func resultFrom(res *FbResult) (Result, error) {
+func resultFrom(res *FbResult, bufLen int) (Result, error) {
+	maxVec := bufLen / 4
 	paths, err := stringsFrom("paths", res.PathsLength(), res.Paths)
 	if err != nil {
 		return Result{}, err
@@ -427,19 +442,32 @@ func resultFrom(res *FbResult) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	out := Result{
-		Fh:       res.Fh(),
-		Data:     res.DataBytes(),
-		Target:   string(res.Target()),
-		Written:  res.Written(),
-		Entries:  direntsFrom(res),
-		Blobs:    blobsFrom(res),
-		Listings: listingsFrom(res),
-		Paths:    paths,
-		Inodes:   uint64sFrom(res.InodesLength(), res.Inodes),
-		NotFound: notFound,
-		Next:     string(res.Next()),
+	inodes, err := uint64sFrom("inodes", res.InodesLength(), MaxReadBatch, res.Inodes)
+	if err != nil {
+		return Result{}, err
 	}
+	entries, err := direntsFrom(res, maxVec)
+	if err != nil {
+		return Result{}, err
+	}
+	blobs, err := blobsFrom(res, maxVec)
+	if err != nil {
+		return Result{}, err
+	}
+	listings, err := listingsFrom(res, maxVec)
+	if err != nil {
+		return Result{}, err
+	}
+	out := Result{
+		Fh: res.Fh(), Data: res.DataBytes(), Target: string(res.Target()), Written: res.Written(),
+		Entries: entries, Blobs: blobs, Listings: listings,
+		Paths: paths, Inodes: inodes, NotFound: notFound, Next: string(res.Next()),
+	}
+	fillResultPointers(res, &out)
+	return out, nil
+}
+
+func fillResultPointers(res *FbResult, out *Result) {
 	if a := res.Attr(new(FbAttr)); a != nil {
 		attr := attrFrom(a)
 		out.Attr = &attr
@@ -452,7 +480,6 @@ func resultFrom(res *FbResult) (Result, error) {
 		lock := lockFrom(l)
 		out.Lock = &lock
 	}
-	return out, nil
 }
 
 func lockFrom(l *FbLock) Lock {
@@ -463,10 +490,13 @@ func attrFrom(a *FbAttr) Attr {
 	return Attr{Ino: a.Ino(), Mode: a.Mode(), Size: a.Size(), Nlink: a.Nlink(), Uid: a.Uid(), Gid: a.Gid(), Atime: a.Atime(), Mtime: a.Mtime(), Ctime: a.Ctime()}
 }
 
-func direntsFrom(res *FbResult) []Dirent {
+func direntsFrom(res *FbResult, maxVec int) ([]Dirent, error) {
 	n := res.EntriesLength()
 	if n == 0 {
-		return nil
+		return nil, nil
+	}
+	if err := checkVecLen("entries", n, maxVec); err != nil {
+		return nil, err
 	}
 	out := make([]Dirent, n)
 	for i := 0; i < n; i++ {
@@ -476,17 +506,20 @@ func direntsFrom(res *FbResult) []Dirent {
 		}
 		out[i] = Dirent{Name: string(d.Name()), Attr: attrFromDir(&d)}
 	}
-	return out
+	return out, nil
 }
 
 func attrFromDir(d *FbDirent) Attr {
 	return Attr{Ino: d.Ino(), Mode: d.Mode(), Size: d.Size(), Nlink: d.Nlink(), Uid: d.Uid(), Gid: d.Gid(), Atime: d.Atime(), Mtime: d.Mtime(), Ctime: d.Ctime()}
 }
 
-func listingsFrom(res *FbResult) []Listing {
+func listingsFrom(res *FbResult, maxVec int) ([]Listing, error) {
 	n := res.ListingsLength()
 	if n == 0 {
-		return nil
+		return nil, nil
+	}
+	if err := checkVecLen("listings", n, maxVec); err != nil {
+		return nil, err
 	}
 	out := make([]Listing, n)
 	for i := 0; i < n; i++ {
@@ -494,15 +527,22 @@ func listingsFrom(res *FbResult) []Listing {
 		if !res.Listings(&listing, i) {
 			continue
 		}
-		out[i] = Listing{Inode: listing.Ino(), Entries: listingEntries(&listing)}
+		entries, err := listingEntries(&listing, maxVec)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = Listing{Inode: listing.Ino(), Entries: entries}
 	}
-	return out
+	return out, nil
 }
 
-func listingEntries(listing *FbListing) []Dirent {
+func listingEntries(listing *FbListing, maxVec int) ([]Dirent, error) {
 	n := listing.EntriesLength()
 	if n == 0 {
-		return nil
+		return nil, nil
+	}
+	if err := checkVecLen("listing entries", n, maxVec); err != nil {
+		return nil, err
 	}
 	out := make([]Dirent, n)
 	for i := 0; i < n; i++ {
@@ -512,13 +552,16 @@ func listingEntries(listing *FbListing) []Dirent {
 		}
 		out[i] = Dirent{Name: string(d.Name()), Attr: attrFromDir(&d)}
 	}
-	return out
+	return out, nil
 }
 
-func blobsFrom(res *FbResult) []Blob {
+func blobsFrom(res *FbResult, maxVec int) ([]Blob, error) {
 	n := res.BlobsLength()
 	if n == 0 {
-		return nil
+		return nil, nil
+	}
+	if err := checkVecLen("blobs", n, maxVec); err != nil {
+		return nil, err
 	}
 	out := make([]Blob, n)
 	for i := 0; i < n; i++ {
@@ -528,7 +571,7 @@ func blobsFrom(res *FbResult) []Blob {
 		}
 		out[i] = Blob{Inode: blob.Ino(), Data: blob.DataBytes()}
 	}
-	return out
+	return out, nil
 }
 
 func statFrom(s *FbFSStat) FSStat {

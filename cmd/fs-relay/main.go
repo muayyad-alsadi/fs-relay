@@ -94,10 +94,7 @@ func run() error {
 	log.Printf("fs-relay: data %s", abs)
 	log.Printf("fs-relay: listening on %s", listenURL(ln.Addr(), defaultRouteIP))
 	h, raw := handler(tree, hub)
-	srv := &http.Server{
-		Handler:           h,
-		ReadHeaderTimeout: 5 * time.Second,
-	}
+	srv := newHTTPServer(h)
 	srv.RegisterOnShutdown(raw.closeAll)
 	srv.RegisterOnShutdown(hub.uploads.closeAll)
 	sigc := make(chan os.Signal, 1)
@@ -118,5 +115,13 @@ func run() error {
 		shut := srv.Shutdown(ctx)
 		<-errc
 		return shut
+	}
+}
+
+func newHTTPServer(h http.Handler) *http.Server {
+	return &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 }

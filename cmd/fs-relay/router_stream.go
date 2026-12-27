@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -19,76 +20,102 @@ import (
 	"github.com/coder/websocket"
 )
 
-func (rt *router) serveRouterJoin(w http.ResponseWriter, r *http.Request, ns string, body []byte) {
+type routerFlow struct {
+	pool     *routerPool
+	backend  *routerBackend
+	ckey     string
+	signedID string
+	resID    uint64
+	closed   bool
+}
+
+func (rt *router) openFlow(ckey, cid string) (*routerFlow, int, error) {
+	if cid != "" && clientSigned(rt.cfg.backendToken, cid) {
+		if b, ok := rt.pool.reconnectFlow(cid); ok {
+			return &routerFlow{pool: rt.pool, backend: b, ckey: ckey, signedID: cid}, 0, nil
+		}
+	}
+	resID, err := rt.pool.reserveHalfFlow(ckey)
+	if err != nil {
+		return nil, http.StatusTooManyRequests, err
+	}
+	b := rt.pool.pick()
+	if b == nil {
+		rt.pool.closeFlow("", resID)
+		return nil, http.StatusBadGateway, fmt.Errorf("no healthy backends")
+	}
+	return &routerFlow{pool: rt.pool, backend: b, ckey: ckey, resID: resID}, 0, nil
+}
+
+func (f *routerFlow) bind(signedID string) bool {
+	if f.resID == 0 {
+		return true
+	}
+	if signedID == "" || !f.pool.bindHalfFlow(f.resID, signedID, f.ckey, f.backend) {
+		return false
+	}
+	f.signedID = signedID
+	f.resID = 0
+	return true
+}
+
+func (f *routerFlow) Close() {
+	if f == nil || f.closed {
+		return
+	}
+	f.closed = true
+	f.pool.closeFlow(f.signedID, f.resID)
+}
+
+func (rt *router) serveRouterJoin(w http.ResponseWriter, r *http.Request, ns, client string, body []byte) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 		return
 	}
-	ckey := clientIP(r)
-	resID, err := rt.pool.reserveHalfFlow(ckey)
+	flow, code, err := rt.openFlow(clientIP(r), client)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusTooManyRequests)
+		http.Error(w, err.Error(), code)
 		return
 	}
-	b := rt.pool.pick()
-	if b == nil {
-		rt.pool.closeFlow("", resID)
-		http.Error(w, "no healthy backends", http.StatusBadGateway)
-		return
-	}
-	req, err := rt.newBackendFSRequest(r.Context(), b, ns, body)
+	defer flow.Close()
+	req, err := rt.newBackendFSRequest(r.Context(), flow.backend, ns, body)
 	if err != nil {
-		rt.pool.closeFlow("", resID)
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 		return
 	}
 	resp, err := rt.client.Do(req)
 	if err != nil {
-		rt.markBackendErr(r.Context(), b)
-		rt.pool.closeFlow("", resID)
+		rt.markBackendErr(r.Context(), flow.backend)
 		http.Error(w, "backend unavailable", http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		rt.pool.closeFlow("", resID)
 		copyHTTPResponse(w, resp)
 		return
 	}
-	rt.pumpJoinStream(w, flusher, resp.Body, b, ckey, resID)
+	pumpJoinStream(w, flusher, resp.Body, flow)
 }
 
-func (rt *router) bindJoinFrame(frame []byte, ckey string, b *routerBackend, resID uint64) (string, bool) {
+func bindJoinFrame(frame []byte, flow *routerFlow) bool {
 	p, err := wire.DecodePub(frame)
 	if err != nil || p.Client == "" {
-		return "", true
+		return true
 	}
-	if !rt.pool.bindHalfFlow(resID, p.Client, ckey, b) {
-		return "", false
-	}
-	return p.Client, true
+	return flow.bind(p.Client)
 }
 
-func (rt *router) pumpJoinStream(w http.ResponseWriter, flusher http.Flusher, body io.Reader, b *routerBackend, ckey string, resID uint64) {
+func pumpJoinStream(w http.ResponseWriter, flusher http.Flusher, body io.Reader, flow *routerFlow) {
 	w.Header().Set("Content-Type", wire.ContentType)
 	w.WriteHeader(http.StatusOK)
-	var signedID string
-	defer func() { rt.pool.closeFlow(signedID, resID) }()
 	for {
 		frame, err := wire.ReadFrame(body)
 		if err != nil {
 			return
 		}
-		if signedID == "" {
-			id, ok := rt.bindJoinFrame(frame, ckey, b, resID)
-			if !ok {
-				return
-			}
-			if id != "" {
-				signedID = id
-				resID = 0
-			}
+		if flow.resID != 0 && !bindJoinFrame(frame, flow) {
+			return
 		}
 		if err := wire.WriteFrame(w, frame); err != nil {
 			return
@@ -97,54 +124,28 @@ func (rt *router) pumpJoinStream(w http.ResponseWriter, flusher http.Flusher, bo
 	}
 }
 
-func (rt *router) selectWSBackend(r *http.Request) (*routerBackend, string, uint64, int, error) {
-	if cid := r.URL.Query().Get("client"); cid != "" && clientSigned(rt.cfg.backendToken, cid) {
-		if b, ok := rt.pool.reconnectFlow(cid); ok {
-			return b, cid, 0, 0, nil
-		}
-	}
-	resID, err := rt.pool.reserveHalfFlow(clientIP(r))
-	if err != nil {
-		return nil, "", 0, http.StatusTooManyRequests, err
-	}
-	b := rt.pool.pick()
-	if b == nil {
-		rt.pool.closeFlow("", resID)
-		return nil, "", 0, http.StatusBadGateway, fmt.Errorf("no healthy backends")
-	}
-	return b, "", resID, 0, nil
-}
-
 func (rt *router) serveWS(w http.ResponseWriter, r *http.Request) {
 	ns := r.PathValue("ns")
 	if err := wire.CheckNS(ns); err != nil {
 		http.Error(w, "bad namespace", http.StatusBadRequest)
 		return
 	}
-	b, rejoinID, resID, code, err := rt.selectWSBackend(r)
+	flow, code, err := rt.openFlow(clientIP(r), r.URL.Query().Get("client"))
 	if err != nil {
 		http.Error(w, err.Error(), code)
 		return
 	}
-	upConn, hello, signedID, status, err := rt.dialUpstreamWS(r.Context(), b, ns, rejoinID)
+	defer flow.Close()
+	upConn, hello, signedID, status, err := rt.dialUpstreamWS(r.Context(), flow.backend, ns, flow.signedID)
 	if err != nil {
-		if status == 0 {
-			rt.markBackendErr(r.Context(), b)
-			status = http.StatusBadGateway
-		}
-		rt.pool.closeFlow(rejoinID, resID)
-		http.Error(w, err.Error(), status)
+		rt.writeUpstreamWSErr(w, r.Context(), flow.backend, status, err)
 		return
 	}
 	defer upConn.Close(websocket.StatusNormalClosure, "")
-	if resID != 0 {
-		if signedID == "" || !rt.pool.bindHalfFlow(resID, signedID, clientIP(r), b) {
-			rt.pool.closeFlow("", resID)
-			http.Error(w, "half-flow reservation expired", http.StatusRequestTimeout)
-			return
-		}
+	if flow.resID != 0 && !flow.bind(signedID) {
+		http.Error(w, "half-flow reservation expired", http.StatusRequestTimeout)
+		return
 	}
-	defer rt.pool.closeFlow(signedID, 0)
 	clientConn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		InsecureSkipVerify: true,
 		CompressionMode:    websocket.CompressionDisabled,
@@ -155,6 +156,16 @@ func (rt *router) serveWS(w http.ResponseWriter, r *http.Request) {
 	defer clientConn.Close(websocket.StatusNormalClosure, "")
 	clientConn.SetReadLimit(wire.MaxBody)
 	bridgeWS(r.Context(), clientConn, upConn, hello, ns)
+}
+
+func (rt *router) writeUpstreamWSErr(w http.ResponseWriter, ctx context.Context, b *routerBackend, status int, err error) {
+	log.Printf("fs-relay router: upstream ws: %v", err)
+	if status == 0 {
+		rt.markBackendErr(ctx, b)
+		http.Error(w, "backend unavailable", http.StatusBadGateway)
+		return
+	}
+	http.Error(w, http.StatusText(status), status)
 }
 
 func (rt *router) dialUpstreamWS(ctx context.Context, b *routerBackend, ns, rejoinID string) (*websocket.Conn, []byte, string, int, error) {

@@ -2,7 +2,7 @@ package main
 
 import (
 	"crypto/hmac"
-	"crypto/sha256"
+	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
@@ -12,7 +12,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"strconv"
 	"strings"
 	"syscall"
 
@@ -167,15 +166,13 @@ func checkTokenFile(path string, info os.FileInfo, uid int) error {
 	return nil
 }
 
-// newToken is HMAC-SHA256(key=UUIDv7, msg=pid), as hex.
+// newToken returns 32 random bytes as hex.
 func newToken() (string, error) {
-	key, err := newID()
-	if err != nil {
-		return "", err
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("new token: %w", err)
 	}
-	mac := hmac.New(sha256.New, []byte(key))
-	mac.Write([]byte(strconv.Itoa(os.Getpid())))
-	return hex.EncodeToString(mac.Sum(nil)), nil
+	return hex.EncodeToString(b), nil
 }
 
 func withToken(token string, next http.Handler) http.Handler {
