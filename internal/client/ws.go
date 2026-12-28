@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -18,6 +17,29 @@ import (
 	"github.com/coder/websocket"
 )
 
+// ErrRefused marks a terminal server refusal during websocket reconnect.
+var ErrRefused = errors.New("ws: refused")
+
+// RefusalError wraps a terminal authentication or namespace refusal from the server.
+type RefusalError struct {
+	Err error
+}
+
+func (e *RefusalError) Error() string {
+	if e != nil && e.Err != nil {
+		return e.Err.Error()
+	}
+	return ErrRefused.Error()
+}
+
+func (e *RefusalError) Unwrap() error {
+	return e.Err
+}
+
+func (e *RefusalError) Is(target error) bool {
+	return target == ErrRefused
+}
+
 // Socket is one websocket to /ws/<namespace>. Calls overlap; the id matches each reply.
 type Socket struct {
 	conn      *websocket.Conn
@@ -25,6 +47,7 @@ type Socket struct {
 	url       string
 	ns        string
 	token     string
+	cancel    context.CancelFunc
 	closed    atomic.Bool
 	mu        sync.Mutex
 	wmu       sync.Mutex
@@ -38,7 +61,7 @@ type Socket struct {
 	joinOnce  sync.Once
 	id        string
 	onSession atomic.Pointer[func(string)]
-	err       error
+	err       atomic.Pointer[error]
 }
 
 // Dial opens the websocket. Close stops the reader.
@@ -57,19 +80,21 @@ func Dial(ctx context.Context, baseURL, ns, token string) (*Socket, error) {
 	if err != nil {
 		return nil, err
 	}
+	serveCtx, cancel := context.WithCancel(context.Background())
 	s := &Socket{
 		conn:     conn,
 		endpoint: endpoint,
 		url:      baseURL,
 		ns:       ns,
 		token:    token,
+		cancel:   cancel,
 		waiters:  map[uint64]chan wire.Reply{},
 		evicts:   newEvictQueue(maxPendingEvicts),
 		dead:     make(chan struct{}),
 		stopped:  make(chan struct{}),
 		joined:   make(chan struct{}),
 	}
-	go s.serve()
+	go s.serve(serveCtx)
 	return s.waitHello(ctx)
 }
 
@@ -97,10 +122,8 @@ func (s *Socket) markJoined() {
 }
 
 func (s *Socket) sessionErr() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.err != nil {
-		return s.err
+	if err := s.Err(); err != nil {
+		return err
 	}
 	return errors.New("ws: no session")
 }
@@ -109,11 +132,7 @@ func (s *Socket) noteFail(err error) {
 	if err == nil {
 		err = errors.New("ws: no session")
 	}
-	s.mu.Lock()
-	if s.err == nil {
-		s.err = err
-	}
-	s.mu.Unlock()
+	s.err.CompareAndSwap(nil, &err)
 }
 
 // Events receives cache evictions pushed on this socket.
@@ -145,6 +164,9 @@ func (s *Socket) Events() <-chan wire.Change {
 // Close closes the socket and waits for the reader to finish.
 func (s *Socket) Close() error {
 	s.closed.Store(true)
+	if s.cancel != nil {
+		s.cancel()
+	}
 	s.kill()
 	conn := s.takeConn()
 	var err error
@@ -153,6 +175,19 @@ func (s *Socket) Close() error {
 	}
 	<-s.stopped
 	return err
+}
+
+// Done returns a channel that closes when the socket loop exits.
+func (s *Socket) Done() <-chan struct{} {
+	return s.stopped
+}
+
+// Err returns the terminal error that ended the socket, if any.
+func (s *Socket) Err() error {
+	if p := s.err.Load(); p != nil {
+		return *p
+	}
+	return nil
 }
 
 // Call sends one method and waits for its reply. A filesystem failure is *wire.Error.
@@ -234,8 +269,8 @@ func (s *Socket) endpointWithID() string {
 func (s *Socket) begin() (uint64, <-chan wire.Reply, <-chan struct{}, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.err != nil {
-		return 0, nil, nil, s.err
+	if err := s.Err(); err != nil {
+		return 0, nil, nil, err
 	}
 	s.next++
 	ch := make(chan wire.Reply, 2)
@@ -250,13 +285,31 @@ func (s *Socket) end(id uint64) {
 }
 
 func (s *Socket) send(ctx context.Context, b []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	conn := s.current()
 	if conn == nil {
 		return errors.New("connection lost")
 	}
-	s.wmu.Lock()
-	defer s.wmu.Unlock()
-	return conn.Write(ctx, websocket.MessageBinary, b)
+	done := make(chan error, 1)
+	go func() {
+		s.wmu.Lock()
+		defer s.wmu.Unlock()
+		if err := ctx.Err(); err != nil {
+			done <- err
+			return
+		}
+		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wire.Stall)
+		defer cancel()
+		done <- conn.Write(writeCtx, websocket.MessageBinary, b)
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (s *Socket) wait(ctx context.Context, method string, ch <-chan wire.Reply, dead <-chan struct{}) (wire.Result, error) {
@@ -308,48 +361,86 @@ func finish(rp wire.Reply) (wire.Result, error, bool) {
 	return wire.Result{}, errors.New("empty reply"), false
 }
 
-func (s *Socket) serve() {
+func (s *Socket) serve(ctx context.Context) {
 	defer close(s.stopped)
-	s.evicts.start(context.Background())
+	defer s.cancel()
+	s.evicts.start(ctx)
 	defer s.evicts.close()
 	drops := 0
-	again := false
+	everEstablished := false
 	for !s.closed.Load() {
-		if drops > 0 && !waitRejoin(context.Background()) {
+		if err := s.ensureConn(ctx, &drops); err != nil {
+			s.handleDialError(err)
 			return
 		}
+		established, alive, err := s.runSession(ctx, everEstablished)
 		if s.closed.Load() {
 			return
 		}
-		if s.current() == nil {
-			conn, err := dialConn(context.Background(), s.endpointWithID(), s.token)
-			if Refused(err) {
-				log.Fatalf("fs-relay-bind: %v", err)
-			}
-			if err != nil {
-				drops = nextDrops(drops, false, 0)
-				continue
-			}
-			s.setConn(conn)
-		}
-		started := time.Now()
-		established, err := s.loop(again)
-		s.dropConn()
-		if s.closed.Load() {
-			return
-		}
-		if !established {
+		if !established && !everEstablished {
 			s.noteFail(err)
 			return
 		}
-		logLost(s.url)
-		s.kill()
-		again = true
-		drops = nextDrops(drops, established, time.Since(started))
-		if err == nil {
-			return
+		if established {
+			logLost(s.url)
+			everEstablished = true
 		}
+		s.kill()
+		drops = nextDrops(drops, established, alive)
 	}
+}
+
+func (s *Socket) ensureConn(ctx context.Context, drops *int) error {
+	if s.current() != nil {
+		return nil
+	}
+	conn, next, err := s.dialWithRetry(ctx, *drops)
+	*drops = next
+	if err != nil {
+		return err
+	}
+	if !s.setConn(conn) {
+		return context.Canceled
+	}
+	return nil
+}
+
+func (s *Socket) dialWithRetry(ctx context.Context, drops int) (*websocket.Conn, int, error) {
+	for !s.closed.Load() {
+		if drops > 0 && !waitRejoin(ctx) {
+			return nil, drops, ctx.Err()
+		}
+		if s.closed.Load() {
+			return nil, drops, context.Canceled
+		}
+		conn, err := dialConn(ctx, s.endpointWithID(), s.token)
+		if err == nil {
+			return conn, drops, nil
+		}
+		if Refused(err) || Missing(err) {
+			return nil, drops, &RefusalError{Err: err}
+		}
+		if ctx.Err() != nil {
+			return nil, drops, ctx.Err()
+		}
+		drops = nextDrops(drops, false, 0)
+	}
+	return nil, drops, context.Canceled
+}
+
+func (s *Socket) handleDialError(err error) {
+	if s.closed.Load() {
+		return
+	}
+	s.noteFail(err)
+	s.kill()
+}
+
+func (s *Socket) runSession(ctx context.Context, again bool) (bool, time.Duration, error) {
+	started := time.Now()
+	established, err := s.loop(ctx, again)
+	s.dropConn()
+	return established, time.Since(started), err
 }
 
 func dialConn(ctx context.Context, endpoint, token string) (*websocket.Conn, error) {
@@ -371,16 +462,16 @@ func dialErr(endpoint string, resp *http.Response, err error) error {
 		return fmt.Errorf("dial %s: %w", endpoint, err)
 	}
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusNotFound {
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone {
 		return statusErr("dial", resp.StatusCode, raw)
 	}
 	return fmt.Errorf("dial %s: %w", endpoint, err)
 }
 
-func (s *Socket) loop(again bool) (bool, error) {
+func (s *Socket) loop(ctx context.Context, again bool) (bool, error) {
 	named := false
 	for {
-		rp, err := s.readReply()
+		rp, err := s.readReply(ctx)
 		if err != nil {
 			return named, err
 		}
@@ -391,14 +482,14 @@ func (s *Socket) loop(again bool) (bool, error) {
 }
 
 // readReply reads and decodes one message from the current connection.
-func (s *Socket) readReply() (wire.Reply, error) {
+func (s *Socket) readReply(ctx context.Context) (wire.Reply, error) {
 	conn := s.current()
 	if conn == nil {
 		return wire.Reply{}, errors.New("connection lost")
 	}
-	readCtx, cancel := context.WithTimeout(context.Background(), wire.Stall)
+	readCtx, cancel := context.WithTimeout(ctx, wire.Stall)
+	defer cancel()
 	_, data, err := conn.Read(readCtx)
-	cancel()
 	if err != nil {
 		return wire.Reply{}, err
 	}
@@ -477,10 +568,16 @@ func (s *Socket) current() *websocket.Conn {
 	return s.conn
 }
 
-func (s *Socket) setConn(conn *websocket.Conn) {
+func (s *Socket) setConn(conn *websocket.Conn) bool {
 	s.mu.Lock()
+	if s.closed.Load() {
+		s.mu.Unlock()
+		_ = conn.Close(websocket.StatusNormalClosure, "")
+		return false
+	}
 	s.conn = conn
 	s.mu.Unlock()
+	return true
 }
 
 func (s *Socket) takeConn() *websocket.Conn {

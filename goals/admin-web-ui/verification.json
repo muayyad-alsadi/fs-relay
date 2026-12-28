@@ -1,0 +1,148 @@
+{
+  "version": "sila/verification/v2",
+  "goal_slug": "admin-web-ui",
+  "level": "L1",
+  "outcome": "passed",
+  "method": "evidence",
+  "spec_hash": "8b72fe6aa50496e4abac10de081f14f6c96d49c59a3d88e4421fc739b4aae6d7",
+  "subject": {
+    "algorithm": "sha256",
+    "hash": "af1a5be96dbe0f60736e79002e927184c7b11b9da65f88eb9632a775c91c5de0",
+    "paths": [
+      {
+        "path": "ROADMAP.md",
+        "kind": "file",
+        "hash": "149c1ae767666cd1fd30c0491bc348cc158461ef81acb491e6dfa6bc9bc7efa8"
+      },
+      {
+        "path": "SPEC.md",
+        "kind": "file",
+        "hash": "a954e1ba8325dfbe95fd390dfc255f346f155ba2573c3a0857c82ae25179506b"
+      },
+      {
+        "path": "cmd/fs-relay/cli.go",
+        "kind": "file",
+        "hash": "977773cbb60b4f5881a30b3374cec8e2712ac34e2a0cd22f8169f8c28f6776ae"
+      },
+      {
+        "path": "cmd/fs-relay/httpfs_test.go",
+        "kind": "file",
+        "hash": "d6f262f15ad58281773b8781488ee2eed82bd36d738adf06ad07063c6d5d3e2a"
+      },
+      {
+        "path": "cmd/fs-relay/hub.go",
+        "kind": "file",
+        "hash": "6dad417e385438d8ea65b06253c3f5b36f764d8db2d129238f29bbfe93e05686"
+      },
+      {
+        "path": "cmd/fs-relay/main.go",
+        "kind": "file",
+        "hash": "96a55ffcce5e6a72742d0ae5fe8ea02fb3f63e6d52c5f4d95032b2f4caef61a4"
+      },
+      {
+        "path": "cmd/fs-relay/root.go",
+        "kind": "file",
+        "hash": "6faf353690910021df2b4908213f57ea1e457f5e0e1da2a91028078b6410b97f"
+      },
+      {
+        "path": "cmd/fs-relay/serve.go",
+        "kind": "file",
+        "hash": "8daa242e2a3d55fdccedec60f1d9671c3a68b215624e0e4f187a7fdd4d9171ff"
+      },
+      {
+        "path": "cmd/fs-relay/token.go",
+        "kind": "file",
+        "hash": "8144c88fc26478ccc9376b632b5866b18b6bb4f22ef9b6ef78aa1b6a6399db34"
+      },
+      {
+        "path": "cmd/fs-relay/token_test.go",
+        "kind": "file",
+        "hash": "c9acfc0dab7a84d9aa61a34df7419c5773ec5043c549edcca4ad6e218b8f372f"
+      },
+      {
+        "path": "cmd/fs-relay/ui.go",
+        "kind": "file",
+        "hash": "b509f02533bad821cda35e5ce54d79d05f93d9db13143c32c856de7f9c9399e9"
+      },
+      {
+        "path": "cmd/fs-relay/ui/app.css",
+        "kind": "file",
+        "hash": "6cc6241cf595732ea4f902a0b3d93e0e34ba8d1fc9c0be5396abdefbcca6bf4f"
+      },
+      {
+        "path": "cmd/fs-relay/ui/app.js",
+        "kind": "file",
+        "hash": "6f9c491dc9cb3178ce587bc126e306eec614a07be7bbe0743752b4dbf4239db4"
+      },
+      {
+        "path": "cmd/fs-relay/ui/index.html",
+        "kind": "file",
+        "hash": "631577a0db930aee311691506ee313d7d3c1bc87e15f26bf9ee8fbe7513b6533"
+      },
+      {
+        "path": "cmd/fs-relay/ui_session.go",
+        "kind": "file",
+        "hash": "e707507102b4c2a8df8bc8cc6927233e1f86a66e51914a3e9a03f0f968948513"
+      },
+      {
+        "path": "cmd/fs-relay/ui_test.go",
+        "kind": "file",
+        "hash": "dbaaad172979307b991acc5c5434f895a7a09c06e062ccc57060d7fd90b40b05"
+      },
+      {
+        "path": "docs/changelog.d/admin-web-ui.md",
+        "kind": "file",
+        "hash": "38af6db0d7568211797244a56d485eaf80c33f3a439cdc63780c0757639c9bf5"
+      },
+      {
+        "path": "docs/howto-macos.md",
+        "kind": "file",
+        "hash": "b082b1bae1d599646e44e2c30d4a98d0119ad1d9ea697c916c69f28777a50780"
+      },
+      {
+        "path": "go.mod",
+        "kind": "file",
+        "hash": "ec75fb5a26908b423a649d514ea7674daa4e6e6ab1d92d51b27d2a145f2d3d47"
+      },
+      {
+        "path": "go.sum",
+        "kind": "file",
+        "hash": "22f46fc43dfdf65a599cc8bb6e67c2ff8553eba4a7aa31f1b73725f5ef12df21"
+      },
+      {
+        "path": "go.work",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "go.work.sum",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "internal/local/browse.go",
+        "kind": "file",
+        "hash": "8fe8e68f2fef9cef997f00229a8fa5731bbbce4013f2fbd883b171f0967f1c95"
+      },
+      {
+        "path": "internal/local/browse_test.go",
+        "kind": "file",
+        "hash": "44b7122456f2b5dc38a83b16d6bbb03919e81b11ababe136c85d0c7ae31604fa"
+      },
+      {
+        "path": "internal/local/path.go",
+        "kind": "file",
+        "hash": "1999f623616864e989143764cea01119f5fd569fbcf7923bd3e0eb686cb89bcb"
+      }
+    ]
+  },
+  "environment": {
+    "go_version": "go1.27.5",
+    "os": "linux",
+    "arch": "amd64",
+    "sila_version": "v1.2.8",
+    "bwrap": "bubblewrap 0.13.1"
+  },
+  "previous": "8d8403554d979843cd6623d5aca9c794f0c176ed1e44107cdc3d795ab33d31e8",
+  "verified_at": "2026-12-25T00:32:52Z"
+}

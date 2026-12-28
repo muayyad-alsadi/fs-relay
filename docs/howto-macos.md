@@ -89,6 +89,7 @@ mkdir -p ~/fs-relay-data/demo
 fs-relay -listen 0.0.0.0:8080 -data ~/fs-relay-data
 ```
 
+- It prints two secrets: `token` for mounts, and `admin token` for the web page at `/ui/`. Pass `-no-ui` if you do not want the page.
 - The first time it listens on a network address, macOS can ask whether to accept incoming connections. Allow it, or other machines cannot connect.
 - A data folder under `~/Documents`, `~/Desktop`, or on an external disk needs Full Disk Access for the terminal or for `fs-relay` (System Settings, Privacy & Security). Without it, files there fail with a permission error.
 - A Mac disk ignores letter case and the Unicode form of names by default: `Foo` and `foo` are one file. Linux mounts of this server see one file for each name that the disk stores. Two names that differ only in case cannot exist side by side, as on any Mac folder.

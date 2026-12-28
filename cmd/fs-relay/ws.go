@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"sync"
 	"syscall"
@@ -25,6 +26,11 @@ func serveWS(h *hub, tree *local.Tree, w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	client := r.URL.Query().Get("client")
+	if client != "" && !clientSigned(h.token, client) {
+		log.Printf("fs-relay: bad client from %s", clientIP(r))
+		http.Error(w, "bad client", http.StatusBadRequest)
+		return
+	}
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		InsecureSkipVerify: true,
 		CompressionMode:    websocket.CompressionDisabled,
@@ -34,10 +40,10 @@ func serveWS(h *hub, tree *local.Tree, w http.ResponseWriter, r *http.Request) {
 	}
 	defer conn.Close(websocket.StatusNormalClosure, "")
 	conn.SetReadLimit(wire.MaxBody)
-	runWS(h, r.Context(), tree, conn, ns, client)
+	runWS(r.Context(), h, tree, conn, ns, client)
 }
 
-func runWS(h *hub, ctx context.Context, tree *local.Tree, conn *websocket.Conn, ns, client string) {
+func runWS(ctx context.Context, h *hub, tree *local.Tree, conn *websocket.Conn, ns, client string) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	m, err := h.attach(ns, client, true, cancel)
@@ -96,8 +102,9 @@ func readCalls(ctx context.Context, h *hub, tree *local.Tree, conn *websocket.Co
 		go func(req wire.Request) {
 			defer wg.Done()
 			defer release(lanes, &mu, req.ID)
+			pubParams := resolveReleaseInode(tree, req.Method, req.Params)
 			res, callErr := tree.Call(ctx, req.Method, req.Params)
-			publishCall(h, tree, ns, req.Method, req.Params, callErr)
+			publishCall(h, tree, ns, req.Method, pubParams, callErr)
 			b, err := wsBody(req.ID, res, callErr)
 			if err != nil {
 				return

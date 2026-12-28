@@ -261,6 +261,14 @@ func (t *Tree) relOf(ns string, ino uint64) (string, error) {
 	return rel.rel, nil
 }
 
+// known reports whether rel has an inode.
+func (t *Tree) known(ns, rel string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	st := t.ns[ns]
+	return st != nil && st.byPath[rel] != 0
+}
+
 func (t *Tree) forget(ns, rel string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()

@@ -17,21 +17,29 @@ import (
 )
 
 type rawSet struct {
-	mu   sync.Mutex
-	live map[net.Conn]struct{}
+	mu     sync.Mutex
+	live   map[io.Closer]struct{}
+	closed bool
 }
 
 func newRawSet() *rawSet {
-	return &rawSet{live: map[net.Conn]struct{}{}}
+	return &rawSet{live: map[io.Closer]struct{}{}}
 }
 
-func (s *rawSet) add(c net.Conn) {
+// add closes c at once when the server is already stopping.
+func (s *rawSet) add(c io.Closer) {
 	s.mu.Lock()
-	s.live[c] = struct{}{}
+	closed := s.closed
+	if !closed {
+		s.live[c] = struct{}{}
+	}
 	s.mu.Unlock()
+	if closed {
+		c.Close()
+	}
 }
 
-func (s *rawSet) remove(c net.Conn) {
+func (s *rawSet) remove(c io.Closer) {
 	s.mu.Lock()
 	delete(s.live, c)
 	s.mu.Unlock()
@@ -40,7 +48,8 @@ func (s *rawSet) remove(c net.Conn) {
 func (s *rawSet) closeAll() {
 	s.mu.Lock()
 	all := s.live
-	s.live = map[net.Conn]struct{}{}
+	s.live = map[io.Closer]struct{}{}
+	s.closed = true
 	s.mu.Unlock()
 	for c := range all {
 		c.Close()

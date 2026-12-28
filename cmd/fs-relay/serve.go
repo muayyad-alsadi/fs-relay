@@ -2,10 +2,12 @@ package main
 
 import (
 	"errors"
+	"log"
 	"net/http"
 	"os"
 	"strings"
 	"syscall"
+	"time"
 
 	"fs-relay/internal/local"
 	"fs-relay/internal/wire"
@@ -21,7 +23,7 @@ func handler(tree *local.Tree, h *hub) (http.Handler, *rawSet) {
 	set := newRawSet()
 	min, max := rawLimits(tree)
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", serveRoot)
+	mux.HandleFunc("GET /{$}", serveRoot(h.adminToken != ""))
 	mux.HandleFunc("POST /fs/{ns}", func(w http.ResponseWriter, r *http.Request) {
 		serve(h, tree, w, r)
 	})
@@ -34,7 +36,7 @@ func handler(tree *local.Tree, h *hub) (http.Handler, *rawSet) {
 	mux.HandleFunc("GET /http/{ns}/{path...}", func(w http.ResponseWriter, r *http.Request) {
 		serveHTTPFile(tree, w, r)
 	})
-	return withToken(h.token, mux), set
+	return withUI(h, tree, time.Now, withToken(h.token, mux)), set
 }
 
 // serve handles a FlatBuffers RPC POST or long-poll join for a namespace.
@@ -64,12 +66,23 @@ func serve(h *hub, tree *local.Tree, w http.ResponseWriter, r *http.Request) {
 	}
 	needsClient := isLock(req.Method) || req.Method == wire.Release && req.Params.Fh == 0
 	if needsClient && !clientSigned(h.token, req.Params.Client) {
+		log.Printf("fs-relay: bad client from %s", clientIP(r))
 		http.Error(w, "bad client", http.StatusBadRequest)
 		return
 	}
+	pubParams := resolveReleaseInode(tree, req.Method, req.Params)
 	res, err := tree.Call(r.Context(), req.Method, req.Params)
-	publishCall(h, tree, ns, req.Method, req.Params, err)
+	publishCall(h, tree, ns, req.Method, pubParams, err)
 	writeCall(w, res, err)
+}
+
+func resolveReleaseInode(tree *local.Tree, method string, p wire.Params) wire.Params {
+	if method == wire.Release && p.Inode == 0 && p.Fh != 0 {
+		if ino, ok := tree.InodeOf(p.Fh); ok {
+			p.Inode = ino
+		}
+	}
+	return p
 }
 
 func validNamespace(tree *local.Tree, w http.ResponseWriter, r *http.Request) (string, bool) {

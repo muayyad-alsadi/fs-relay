@@ -16,9 +16,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"strconv"
 	"strings"
 	"time"
+
+	"fs-relay/internal/wire"
 )
 
 const (
@@ -191,68 +192,11 @@ func (c updateConfig) withDefaults() updateConfig {
 }
 
 func isDevVersion(v string) bool {
-	v = strings.TrimSpace(v)
-	if v == "" || v == "devel" || strings.HasPrefix(v, "(devel)") {
-		return true
-	}
-	_, _, ok := parseSemver(v)
-	return !ok
+	return wire.IsDevVersion(v)
 }
 
-// compareSemver returns -1 when cur < latest, 0 when equal, and 1 when cur > latest.
-// Unparseable versions return -2 to distinguish from equal.
 func compareSemver(cur, latest string) int {
-	a, preA, okA := parseSemver(cur)
-	b, preB, okB := parseSemver(latest)
-	if !okA || !okB {
-		return -2
-	}
-	for i := 0; i < 3; i++ {
-		if a[i] < b[i] {
-			return -1
-		}
-		if a[i] > b[i] {
-			return 1
-		}
-	}
-	if preA != "" && preB == "" {
-		return -1
-	}
-	if preA == "" && preB != "" {
-		return 1
-	}
-	if preA < preB {
-		return -1
-	}
-	if preA > preB {
-		return 1
-	}
-	return 0
-}
-
-func parseSemver(v string) ([3]int, string, bool) {
-	v = strings.TrimSpace(strings.TrimPrefix(v, "v"))
-	var prerelease string
-	if idx := strings.Index(v, "-"); idx >= 0 {
-		prerelease = v[idx+1:]
-		v = v[:idx]
-	}
-	if idx := strings.Index(v, "+"); idx >= 0 {
-		v = v[:idx]
-	}
-	parts := strings.Split(v, ".")
-	if len(parts) != 3 {
-		return [3]int{}, "", false
-	}
-	var out [3]int
-	for i, p := range parts {
-		n, err := strconv.Atoi(p)
-		if err != nil || n < 0 {
-			return [3]int{}, "", false
-		}
-		out[i] = n
-	}
-	return out, prerelease, true
+	return wire.CompareSemver(cur, latest)
 }
 
 // formatValueSummary converts raw release notes into a plain-English benefit summary and contributor list.

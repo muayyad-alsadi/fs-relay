@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
+	"flag"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -61,6 +61,55 @@ func TestRejectToken(t *testing.T) {
 	if err != nil || got != "long-enough" {
 		t.Fatalf("%q %v", got, err)
 	}
+}
+
+func TestHubFromFlags(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "admin token")
+	if err := os.WriteFile(file, []byte("from-file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, admin, wantErr string
+		args                 []string
+	}{
+		{name: "given", args: []string{"-token", "mount-tok", "-admin-token", "admin-tok"}, admin: "admin-tok"},
+		{name: "from file", args: []string{"-token", "mount-tok", "-admin-token-file", file}, admin: "from-file"},
+		{name: "off", args: []string{"-token", "mount-tok", "-no-ui"}},
+		{name: "off with a token", args: []string{"-token", "mount-tok", "-no-ui", "-admin-token", "admin-tok"}, wantErr: "-no-ui turns off"},
+		{name: "off with a file", args: []string{"-token", "mount-tok", "-no-ui", "-admin-token-file", file}, wantErr: "-no-ui turns off"},
+		{name: "same token", args: []string{"-token", "mount-tok", "-admin-token", "mount-tok"}, wantErr: "must differ"},
+		{name: "both sources", args: []string{"-token", "mount-tok", "-admin-token", "admin-tok", "-admin-token-file", file}, wantErr: "not both"},
+		{name: "empty", args: []string{"-token", "mount-tok", "-admin-token="}, wantErr: "pass a value for -admin-token"},
+		{name: "short", args: []string{"-token", "mount-tok", "-admin-token", "abc"}, wantErr: "admin token: "},
+		{name: "empty mount token", args: []string{"-token=", "-no-ui"}, wantErr: "pass a value for -token"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, err := parseHub(t, tc.args...)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("got %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || h.token != "mount-tok" || h.adminToken != tc.admin {
+				t.Fatalf("got %+v %v", h, err)
+			}
+		})
+	}
+	h, err := parseHub(t)
+	if err != nil || wire.CheckToken(h.token) != nil || wire.CheckToken(h.adminToken) != nil || h.token == h.adminToken {
+		t.Fatalf("made %+v %v", h, err)
+	}
+}
+
+func parseHub(t *testing.T, args ...string) (*hub, error) {
+	t.Helper()
+	set := flag.NewFlagSet("fs-relay", flag.ContinueOnError)
+	access := newHubFlags(set)
+	if err := set.Parse(args); err != nil {
+		t.Fatal(err)
+	}
+	return access.hub()
 }
 
 func TestTokenGate(t *testing.T) {
@@ -150,15 +199,7 @@ func postAs(t *testing.T, base string, body []byte, token string) gateReply {
 	if token != "" {
 		req.Header.Set(wire.TokenHeader, wire.TokenScheme+" "+token)
 	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
+	resp, raw := doRequest(t, req)
 	var msg struct {
 		Error wire.Error `json:"error"`
 	}
@@ -235,6 +276,28 @@ func TestChooseTokenFile(t *testing.T) {
 
 	if _, err := chooseToken("", filepath.Join(dir, "missing")); err == nil {
 		t.Fatal("accepted a missing file")
+	}
+}
+
+func TestTokenFileOwner(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(path, []byte("file-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := os.Geteuid()
+	if err := checkTokenFile(path, info, owner); err != nil {
+		t.Fatal(err)
+	}
+	err = checkTokenFile(path, info, owner+1)
+	if owner != 0 && (err == nil || !strings.Contains(err.Error(), "belongs to another user")) {
+		t.Fatalf("a file of uid %d for uid %d: %v", owner, owner+1, err)
+	}
+	if owner == 0 && err != nil {
+		t.Fatalf("a file of root: %v", err)
 	}
 }
 

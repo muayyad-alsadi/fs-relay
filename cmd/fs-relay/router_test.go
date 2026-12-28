@@ -431,7 +431,7 @@ func TestRouterPoolReservationExpiryAndJoinAffinity(t *testing.T) {
 		t.Fatalf("expected 429 while reservation pending, got %v", err)
 	}
 	now = now.Add(6 * time.Second)
-	if pool.bindHalfFlow(resID, "cid.sig", "10.0.0.1", pool.backends[0]) {
+	if _, ok := pool.bindHalfFlow(resID, "cid.sig", "10.0.0.1", pool.backends[0]); ok {
 		t.Fatalf("expected late bind after reservation expiry to fail")
 	}
 
@@ -440,7 +440,8 @@ func TestRouterPoolReservationExpiryAndJoinAffinity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reserve after expiry: %v", err)
 	}
-	if !pool.bindHalfFlow(resID, "cid.sig", "10.0.0.1", pool.backends[0]) {
+	gen1, ok := pool.bindHalfFlow(resID, "cid.sig", "10.0.0.1", pool.backends[0])
+	if !ok {
 		t.Fatalf("bindHalfFlow failed")
 	}
 	now = now.Add(6 * time.Second)
@@ -451,16 +452,37 @@ func TestRouterPoolReservationExpiryAndJoinAffinity(t *testing.T) {
 	if _, ok := pool.matchFlow("cid.sig"); ok {
 		t.Fatalf("expected expired /raw attach to fail")
 	}
-	// Closing stream starts short grace window; after grace it is purged.
-	pool.closeFlow("cid.sig", 0)
-	if b, ok := pool.reconnectFlow("cid.sig"); !ok || b != pool.backends[0] {
-		t.Fatalf("reconnect within grace window failed: %v %v", b, ok)
+	// Replacement stream takes ownership only on activateReconnect; closing the stale one does not clear it.
+	gen2 := mustActivateReconnect(t, pool, "cid.sig", pool.backends[0])
+	if gen2 == gen1 {
+		t.Fatalf("expected new generation, got %d", gen2)
 	}
-	pool.closeFlow("cid.sig", 0)
+	pool.closeFlow("cid.sig", 0, gen1)
 	now = now.Add(6 * time.Second)
-	if _, ok := pool.reconnectFlow("cid.sig"); ok {
+	if got := pool.pickForClient("cid.sig"); got != pool.backends[0] {
+		t.Fatalf("stale close cleared replacement stream: got %v", got)
+	}
+	// Closing active stream starts short grace window; after grace it is purged.
+	pool.closeFlow("cid.sig", 0, gen2)
+	gen3 := mustActivateReconnect(t, pool, "cid.sig", pool.backends[0])
+	pool.closeFlow("cid.sig", 0, gen3)
+	now = now.Add(6 * time.Second)
+	if _, exists, _ := pool.lookupReconnect("cid.sig"); exists {
 		t.Fatalf("expected reconnect after grace window to fail")
 	}
+}
+
+func mustActivateReconnect(t *testing.T, pool *routerPool, cid string, want *routerBackend) uint64 {
+	t.Helper()
+	b, exists, healthy := pool.lookupReconnect(cid)
+	if !exists || !healthy || b != want {
+		t.Fatalf("lookupReconnect(%q): b=%v exists=%v healthy=%v", cid, b, exists, healthy)
+	}
+	gen, ok := pool.activateReconnect(cid)
+	if !ok {
+		t.Fatalf("activateReconnect(%q) failed", cid)
+	}
+	return gen
 }
 
 func TestRouterOversizedRawRequestClosesConn(t *testing.T) {

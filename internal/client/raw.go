@@ -198,28 +198,6 @@ func dupFD(c syscall.Conn) (int, error) {
 	return fd, opErr
 }
 
-func waitSocket(ctx context.Context, fd int, ev int16) (bool, error) {
-	if err := ctx.Err(); err != nil {
-		return false, err
-	}
-	p := []unix.PollFd{{Fd: int32(fd), Events: ev | unix.POLLERR | unix.POLLHUP}}
-	_, err := unix.Poll(p, 100)
-	if errors.Is(err, syscall.EINTR) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	re := p[0].Revents
-	if re&(unix.POLLIN|unix.POLLOUT) != 0 {
-		return true, nil
-	}
-	if re&(unix.POLLERR|unix.POLLHUP|unix.POLLNVAL) != 0 {
-		return false, io.ErrUnexpectedEOF
-	}
-	return false, nil
-}
-
 func isWire(err error) bool {
 	var w *wire.Error
 	return errors.As(err, &w)

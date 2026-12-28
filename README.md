@@ -105,6 +105,14 @@ CREATE SECRET s1 (TYPE HTTP, BEARER_TOKEN 'local-demo');
 SELECT max(column_a) FROM 'http://127.0.0.1:8080/http/demo/file.parquet';
 ```
 
+### Admin page
+
+Open `http://127.0.0.1:8080/ui/` in a browser and sign in with the admin token. This is a second secret, not the one that mounts use. The server prints it at each start as `fs-relay: admin token ...`. To keep the same one, put it in a file as above and pass `-admin-token-file`. To turn the page off, pass `-no-ui`. `fs-relay router` has no admin page; open the page of each server.
+
+The page shows which mounts are connected to each namespace. It also lets you browse the files, download one, or upload one into the open directory. An upload reaches every connected mount at once, with no remount. If the name already exists, the page asks before it replaces the file.
+
+You stay signed in for 12 hours, or until the admin token changes. Anyone with the admin token can see, read, and write every namespace. On a network you do not trust, put a TLS proxy such as Caddy or nginx in front, so that the token does not travel in clear text. The proxy must pass on the original `Host` header and send `X-Forwarded-Proto: https`. Without the second header, the browser may also send your session over plain HTTP.
+
 ### Flags and subcommands
 
 | Binary | Flag / Subcommand | Default | Purpose |
@@ -113,6 +121,9 @@ SELECT max(column_a) FROM 'http://127.0.0.1:8080/http/demo/file.parquet';
 | `fs-relay` | `-data` | `data` | Directory holding one subfolder per namespace |
 | `fs-relay` | `-token-file` | | Read shared secret from a mode-0600 file (recommended) |
 | `fs-relay` | `-token` | random on stderr | Pass secret on command line (visible in `ps aux`) |
+| `fs-relay` | `-admin-token-file` | | Read the admin page's secret from a mode-0600 file (recommended) |
+| `fs-relay` | `-admin-token` | random on stderr | Pass the admin page's secret on command line (visible in `ps aux`) |
+| `fs-relay` | `-no-ui` | `false` | Turn off the admin page |
 | `fs-relay` | `-force-multi-serve` | `false` | Serve a `-data` directory already locked by another `fs-relay` |
 | `fs-relay` | `router` | | Run a read-only reverse proxy across multiple `-backend` `fs-relay` servers |
 | `fs-relay-bind` | `-url` | `http://127.0.0.1:8080` | Server URL (the `http` scheme is added when none is given) |
@@ -129,7 +140,8 @@ SELECT max(column_a) FROM 'http://127.0.0.1:8080/http/demo/file.parquet';
 | Both | `help` / `-h` | | Print usage and exit |
 
 `-token-file` reads a regular file, and the process stops if another user can
-read it, so keep the file at mode 600. `-token` still works, but the value
+read it, so keep the file at mode 600. On the server, the file must also belong
+to root or to the user that runs `fs-relay`. `-token` still works, but the value
 sits in the process list (`ps aux`), which every local user can read. Leave
 both off the server and it prints a random secret on its error stream; copy
 that value onto every mount. A secret you pass yourself must be at least 8
@@ -195,6 +207,8 @@ sqlite3 /mnt/fs-relay/app.db "PRAGMA journal_mode=DELETE; CREATE TABLE IF NOT EX
 ```
 
 A lock is advisory: a process that opens the files under `data/` directly is outside the table.
+
+For the admin page, keep one name mounted and open `/ui/`. The mount is in the list. Read a file on the mount, then replace that file from the page: the mount reads the new bytes. Upload a new name, and `ls` on the mount shows it.
 
 On a Mac, the same checks apply with these additions. Each needs a Mac with macFUSE and none has been run yet.
 

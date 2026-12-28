@@ -57,6 +57,11 @@ func doHTTPFS(t *testing.T, method, url, tok string, hdr map[string]string) (*ht
 	for k, v := range hdr {
 		req.Header.Set(k, v)
 	}
+	return doRequest(t, req)
+}
+
+func doRequest(t *testing.T, req *http.Request) (*http.Response, []byte) {
+	t.Helper()
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

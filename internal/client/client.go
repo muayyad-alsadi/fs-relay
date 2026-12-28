@@ -314,7 +314,7 @@ func statusErr(op string, status int, body []byte) error {
 		}
 		return &rejected{Why: why}
 	}
-	if status == http.StatusNotFound {
+	if status == http.StatusNotFound || status == http.StatusGone {
 		why := strings.TrimSpace(string(body))
 		if why == "" {
 			why = "namespace does not exist"

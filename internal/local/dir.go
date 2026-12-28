@@ -48,7 +48,7 @@ func mkdir(ctx context.Context, t *Tree, p wire.Params) (wire.Result, error) {
 		if err := os.Mkdir(abs, mode); err != nil {
 			return wire.Result{}, wrap("mkdir", err)
 		}
-		a, err := statAttr(abs, t.assign(p.Namespace, storedRel(rel, abs)))
+		a, err := t.lstatAssign(p.Namespace, storedRel(rel, abs), abs)
 		if err != nil {
 			return wire.Result{}, wrap("mkdir", err)
 		}
@@ -135,7 +135,7 @@ func openDirInode(t *Tree, ns string, ino uint64) (*os.File, string, error) {
 	if err != nil {
 		return nil, "", wrap("readdir", err)
 	}
-	f, err := os.Open(abs)
+	f, err := os.OpenFile(abs, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
 	if err != nil {
 		return nil, "", wrap("readdir", err)
 	}
@@ -612,7 +612,7 @@ func opendir(ctx context.Context, t *Tree, p wire.Params) (wire.Result, error) {
 		if st.Mode&syscall.S_IFMT != syscall.S_IFDIR {
 			return wire.Result{}, wrap("opendir", syscall.ENOTDIR)
 		}
-		f, err := os.Open(abs)
+		f, err := os.OpenFile(abs, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
 		if err != nil {
 			return wire.Result{}, wrap("opendir", err)
 		}

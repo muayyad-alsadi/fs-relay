@@ -15,10 +15,6 @@
     - apache http server (docker or podman `docker run -d --name my-apache-app -p 8080:80 -v "$PWD":/usr/local/apache2/htdocs/ httpd:2.4`)
     - nginx server (docker or podman `docker run -d --name my-nginx-app -p 8080:80 -v "$PWD":/usr/share/nginx/html:ro nginx:alpine`)
     - lighttpd server (docker or podman `docker run -d --name my-lighttpd-app -p 8080:80 -v "$PWD":/var/www/localhost/htdocs/:ro sebp/lighttpd`)
-- an admin web UI
-  - showing currently connected clients
-  - show available namespaces (drop down)
-  - a file manager that lists current working directory (go up one level, or deeper one level), download or upload a file
 - mDNS / Apple Bonjour / Avahi
   - objective service discovery for HomeLabs as simple as `http://fs-relay-lab1.local/`
   - can be achieved using `avahi-*` linux commands
@@ -31,6 +27,7 @@
 
 ## Done
 
+- Admin page at `/ui/` (2026-12-25): connected mounts per namespace, a namespace selector, and a file browser with download and upload. Sign-in trades a separate admin token (`-admin-token`, `-admin-token-file`, or printed at start) for a signed 12 h cookie, and `-no-ui` turns the page off; uploads are atomic and evict the name on every mount. Verified on Linux with headless Chrome and two real mounts (WebSocket and `-post`): both mounts read a new and a replaced file within 10 ms of the upload, and the server's peak memory stayed at 19 MiB through a 300 MiB upload. Not run: Firefox, Safari, and a Mac server with a real mount. Tests: `TestUI*`, `TestWriteFileRel*`, `TestReadDirRel*`, `TestSlowUploadBlocksNobody`, `TestBrowseRefusesPaths`.
 - `fs-relay router` phase 1 (2026-12-14): stateless read-only reverse proxy (`fs-relay router -backend ...`) distributing `/http/{ns}/{path...}` per request with transport failover, balancing `/fs/{ns}`, `/ws/{ns}`, and `/raw/{ns}` with server-controlled short-window half-flow pairing (`Fsr-Client`, `429` budget, `docs/routing-affinity.md`), default-deny read-only `EROFS` enforcement across POST/WS/raw, separate `-backend-token`, passive health cooldown, and `GET /healthz`. Tests: `TestRouterParseFlags`, `TestRouterHTTPDistributionAndFailover`, `TestRouterSameIPDistributionAndRawPairing`, `TestRouterHalfFlowBudgetAndExpiry`, `TestRouterReadOnlyEnforcement`, `TestRouterSeparateBackendToken`.
 - L2, L3, L4, L8, L13, and L14 fixed (2026-12-13): `readdir` now paginates with opaque `Cursor`/`Next` tokens (2,048 entries / 512 KiB per page, 1 RTT with zero server state for small dirs, bounded cursor table with TTL and early `releasedir` cleanup, O(page) mount memory); `readdirs` enforces a 2,048-entry / 512 KiB batch budget and omits oversized child dirs cleanly; `internal/client` decouples WS and join readers with a non-blocking coalescing `evictQueue` that collapses to resync above 4,096 pending entries; mount caches (`body` and `dirs`) evict least-recently-used entries under byte and entry budgets; `reads` packs up to 256 small files per 1 MiB batch; and `MaxNamespace` matches the 255-byte filesystem name limit. Tests: `TestReaddirPagination`, `TestReaddirCursorLifecycle`, `TestReaddirsBudgetSkipsOversized`, `TestReadsPacksBeyondOld32Cap`, `TestListingLargerThanMaxBody`, `TestWSEvictBurstDoesNotBlockReplies`, `TestEvictQueueCoalescesAndCollapses`, `TestBlobLRUEvictionAndWhoCleanup`, `TestDirLRUEvictionAndEntryBudget`, `TestDirHandlePaginationAndEarlyRelease`.
 

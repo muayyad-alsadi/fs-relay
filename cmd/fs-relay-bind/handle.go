@@ -46,21 +46,34 @@ func (h *handle) call(ctx context.Context, method string, p wire.Params) (wire.R
 	return res, toErrno(err)
 }
 
-func (h *handle) Read(ctx context.Context, dest []byte, off int64) (fuse.ReadResult, syscall.Errno) {
-	if h.local && h.n != nil {
-		if a, ok := h.n.cached(); ok && a.Size == 0 {
-			return fuse.ReadResultData(nil), 0
-		}
-		if h.n.k != nil {
-			if b, ok := h.n.k.blob(h.ino, off, len(dest)); ok {
-				return fuse.ReadResultData(b), 0
-			}
-		}
+func (h *handle) readLocal(off int64, n int) (fuse.ReadResult, bool) {
+	if !h.local || h.n == nil {
+		return nil, false
 	}
+	if a, ok := h.n.cached(); ok && a.Size == 0 {
+		return fuse.ReadResultData(nil), true
+	}
+	if h.n.k == nil {
+		return nil, false
+	}
+	b, ok := h.n.k.blob(h.ino, off, n)
+	if !ok {
+		return nil, false
+	}
+	return fuse.ReadResultData(b), true
+}
+
+func (h *handle) Read(ctx context.Context, dest []byte, off int64) (fuse.ReadResult, syscall.Errno) {
 	if h.n != nil {
 		if errno := h.n.drain(ctx); errno != 0 {
 			return nil, errno
 		}
+		if err := ctx.Err(); err != nil {
+			return nil, toErrno(err)
+		}
+	}
+	if res, ok := h.readLocal(off, len(dest)); ok {
+		return res, 0
 	}
 	min, max := h.rawWindow()
 	switch route(false, len(dest), min, max, h.spliceMax()) {

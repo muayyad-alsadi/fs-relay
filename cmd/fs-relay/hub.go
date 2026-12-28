@@ -1,7 +1,9 @@
 package main
 
 import (
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -16,12 +18,16 @@ const (
 
 // hub fans one namespace's events out to its join streams and websockets.
 type hub struct {
+	// uploads are the open uploads of the admin page. A stop ends them.
+	uploads *rawSet
 	mu      sync.Mutex
 	rooms   map[string]*room
 	holdFor time.Duration
 	token   string
 	tree    *local.Tree
 	events  uint64
+	// adminToken opens the admin page. The page is off when it is empty.
+	adminToken string
 }
 
 type room struct {
@@ -37,12 +43,49 @@ type member struct {
 	cancel func()
 }
 
+// clientInfo is one connected mount as the admin page shows it. ID is the
+// UUID alone: with its signature it would prove the mount's identity.
+type clientInfo struct {
+	ID        string `json:"id"`
+	Transport string `json:"transport"`
+}
+
+// snapshot lists the connected mounts of each namespace, sorted by ID.
+func (h *hub) snapshot() map[string][]clientInfo {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := map[string][]clientInfo{}
+	for ns, r := range h.rooms {
+		for _, m := range r.live {
+			out[ns] = append(out[ns], m.info())
+		}
+		slices.SortFunc(out[ns], func(a, b clientInfo) int { return strings.Compare(a.ID, b.ID) })
+	}
+	return out
+}
+
+func (m *member) info() clientInfo {
+	id, _, _ := strings.Cut(m.id, ".")
+	if m.ws {
+		return clientInfo{ID: id, Transport: "ws"}
+	}
+	return clientInfo{ID: id, Transport: "join"}
+}
+
+// newAdminHub is newHub with the admin page on.
+func newAdminHub(token, adminToken string) *hub {
+	h := newHub(token)
+	h.adminToken = adminToken
+	return h
+}
+
 // newHub constructs a namespace pubsub hub authenticated with token.
 func newHub(token string) *hub {
 	return &hub{
 		rooms:   map[string]*room{},
 		holdFor: holdFor,
 		token:   token,
+		uploads: newRawSet(),
 	}
 }
 
