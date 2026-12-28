@@ -343,18 +343,29 @@ func TestRouterFlowLifecycleSeam(t *testing.T) {
 	flow.Close()
 	flow.Close() // idempotent
 
+	// Rejected reconnect (closed before activate) leaves the binding intact.
+	unactivated, code, err := rt.openFlow("127.0.0.1", cid)
+	if err != nil || code != 0 || !unactivated.rejoin || unactivated.backend != origBackend {
+		t.Fatalf("unactivated openFlow: flow=%+v code=%d err=%v", unactivated, code, err)
+	}
+	unactivated.Close()
+
 	rejoined, code, err := rt.openFlow("127.0.0.1", cid)
-	if err != nil || code != 0 || rejoined.resID != 0 || rejoined.backend != origBackend {
+	if err != nil || code != 0 || rejoined.resID != 0 || rejoined.backend != origBackend || !rejoined.activate() {
 		t.Fatalf("reconnect failed: flow=%+v code=%d err=%v", rejoined, code, err)
+	}
+
+	// Temporary cooldown on an active binding returns 503 (retryable).
+	rt.pool.markDown(origBackend)
+	if _, code, err := rt.openFlow("127.0.0.1", cid); code != http.StatusServiceUnavailable || err == nil {
+		t.Fatalf("cooldown reconnect: code=%d err=%v, want 503", code, err)
 	}
 	rejoined.Close()
 
-	// #67: when the original backend is down on a multi-backend router,
-	// reconnecting with a signed client ID must fail with 409 instead of
-	// silently switching to another backend's inode table.
-	rt.pool.markDown(origBackend)
-	if _, code, err := rt.openFlow("127.0.0.1", cid); code != http.StatusConflict || err == nil {
-		t.Fatalf("cross-backend failover: code=%d err=%v, want 409", code, err)
+	// Permanent binding loss (unknown/pruned cid) on multi-backend returns 410 Gone (terminal).
+	staleCID := signClient("backend-tok", "01234567-89ab-7def-8123-456789abcde0")
+	if _, code, err := rt.openFlow("127.0.0.1", staleCID); code != http.StatusGone || err == nil {
+		t.Fatalf("expired binding reconnect: code=%d err=%v, want 410", code, err)
 	}
 }
 

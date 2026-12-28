@@ -196,6 +196,9 @@ func TestCompareSemverPrereleaseNumeric(t *testing.T) {
 		{"v1.0.0-rc.2", "v1.0.0", -1},
 		{"v1.0.0", "v1.0.0-rc.2", 1},
 		{"v1.0.0-1", "v1.0.0-alpha", -1},
+		{"v1.0.0-1+build", "v1.0.0-2", -1},
+		{"v1.0.0-2", "v1.0.0-1+build", 1},
+		{"v1.0.0-rc.1+build", "v1.0.0-rc.1", 0},
 	}
 	for _, tc := range cases {
 		if got := CompareSemver(tc.cur, tc.latest); got != tc.want {

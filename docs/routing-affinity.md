@@ -57,7 +57,7 @@ are planned protocol safeguards, not arbitrary caps.
 |---|---|---|
 | `GET`/`HEAD /http/{ns}/{path...}` | Per-request round-robin / least-inflight with retry | Path-based and stateless; no affinity needed |
 | New `GET /ws/{ns}` or `POST /fs/{ns}` (`join`) | Router picks next healthy backend; opens short-window half-flow slot | Client cannot choose backend; new mounts spread across healthy backends |
-| Reconnect `GET /ws/{ns}` or `POST /fs/{ns}` (`join`) with signed client ID | Reattaches to same backend within grace window; refuses (`409`) on multi-backend failover | Prevents silent cross-backend inode mismatch when a backend dies or grace expires |
+| Reconnect `GET /ws/{ns}` or `POST /fs/{ns}` (`join`) with signed client ID | Reattaches to same backend within grace window; returns `503` while backend is in cooldown and `410` after binding expires on multi-backend | Preserves cooldown recovery while preventing silent cross-backend inode mismatch |
 | `GET /raw/{ns}` with server-signed `Fsr-Client` | Verified against active server-created binding within short window; frees half-flow slot on attach | Required for `Fh`/`Ino` correctness only; no IP stickiness |
 | `GET /raw/{ns}` without valid binding (multi-backend) | Refused (`501` if header missing, `400`/`409` if expired/invalid) | Prevents cross-backend `Fh` mismatch; client falls back to main connection |
 | Excess uncompleted half-flows | Refused with `429 Too Many Requests` | Fixed per-client safeguard against half-flow DoS |

@@ -250,6 +250,14 @@ func sameStaging(root *os.Root, tmp string, want os.FileInfo) error {
 	return nil
 }
 
+func (t *Tree) leftBehindErr(d uploadDir, tmp string, err error) error {
+	dir, relErr := t.relOf(d.ns, d.ino)
+	if relErr != nil {
+		dir = d.rel
+	}
+	return fmt.Errorf("%w: %s: %w", ErrLeftBehind, childRel(dir, tmp), err)
+}
+
 // discard removes the temporary file of a failed upload when it still matches want.
 func (t *Tree) discard(d uploadDir, tmp string, want os.FileInfo) ([]wire.Change, error) {
 	t.op.Lock()
@@ -258,14 +266,10 @@ func (t *Tree) discard(d uploadDir, tmp string, want os.FileInfo) ([]wire.Change
 		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESTALE) {
 			return nil, nil
 		}
-		return nil, err
+		return nil, t.leftBehindErr(d, tmp, err)
 	}
 	if err := d.root.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
-		dir, relErr := t.relOf(d.ns, d.ino)
-		if relErr != nil {
-			dir = d.rel
-		}
-		return nil, fmt.Errorf("%w: %s: %w", ErrLeftBehind, childRel(dir, tmp), err)
+		return nil, t.leftBehindErr(d, tmp, err)
 	}
 	return t.forgetTemp(d, tmp), nil
 }

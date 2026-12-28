@@ -69,12 +69,12 @@ func comparePreIdent(a, b string) int {
 
 func parseSemver(v string) ([3]int, string, bool) {
 	v = strings.TrimSpace(strings.TrimPrefix(v, "v"))
+	if before, _, ok := strings.Cut(v, "+"); ok {
+		v = before
+	}
 	var pre string
 	if before, after, ok := strings.Cut(v, "-"); ok {
 		v, pre = before, after
-	}
-	if before, _, ok := strings.Cut(v, "+"); ok {
-		v = before
 	}
 	parts := strings.Split(v, ".")
 	if len(parts) != 3 {

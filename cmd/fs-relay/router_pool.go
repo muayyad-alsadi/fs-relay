@@ -207,21 +207,36 @@ func (p *routerPool) bindHalfFlow(resID uint64, signedID, clientKey string, b *r
 	return gen, true
 }
 
-// reconnectFlow returns the existing healthy backend and a fresh stream
-// ownership generation for a client reconnecting within the grace window.
-func (p *routerPool) reconnectFlow(signedID string) (*routerBackend, uint64, bool) {
+// lookupReconnect inspects an existing flow binding without transferring
+// ownership. It reports whether the binding exists and whether its backend is
+// currently healthy.
+func (p *routerPool) lookupReconnect(signedID string) (b *routerBackend, exists, healthy bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := p.now()
 	p.pruneLocked(now)
 	f, ok := p.flows[signedID]
-	if !ok || !p.isHealthy(f.backend, now.UnixNano()) {
-		return nil, 0, false
+	if !ok {
+		return nil, false, false
+	}
+	return f.backend, true, p.isHealthy(f.backend, now.UnixNano())
+}
+
+// activateReconnect transfers stream ownership to a replacement connection once
+// the upstream has accepted it, returning the new ownership generation.
+func (p *routerPool) activateReconnect(signedID string) (uint64, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := p.now()
+	p.pruneLocked(now)
+	f, ok := p.flows[signedID]
+	if !ok {
+		return 0, false
 	}
 	p.nextGen++
 	f.gen = p.nextGen
 	f.streamOpen = true
-	return f.backend, f.gen, true
+	return f.gen, true
 }
 
 // matchFlow pairs a follow-up /raw request with its router-chosen backend.

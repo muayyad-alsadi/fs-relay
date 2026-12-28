@@ -27,16 +27,21 @@ type routerFlow struct {
 	signedID string
 	resID    uint64
 	gen      uint64
+	rejoin   bool
 	closed   bool
 }
 
 func (rt *router) openFlow(ckey, cid string) (*routerFlow, int, error) {
 	if cid != "" && clientSigned(rt.cfg.backendToken, cid) {
-		if b, gen, ok := rt.pool.reconnectFlow(cid); ok {
-			return &routerFlow{pool: rt.pool, backend: b, ckey: ckey, signedID: cid, gen: gen}, 0, nil
+		b, exists, healthy := rt.pool.lookupReconnect(cid)
+		if exists && healthy {
+			return &routerFlow{pool: rt.pool, backend: b, ckey: ckey, signedID: cid, rejoin: true}, 0, nil
+		}
+		if exists {
+			return nil, http.StatusServiceUnavailable, fmt.Errorf("session backend temporarily unavailable")
 		}
 		if len(rt.pool.backends) > 1 {
-			return nil, http.StatusConflict, fmt.Errorf("session backend unavailable; remount required")
+			return nil, http.StatusGone, fmt.Errorf("session expired; remount required")
 		}
 	}
 	resID, err := rt.pool.reserveHalfFlow(ckey)
@@ -49,6 +54,19 @@ func (rt *router) openFlow(ckey, cid string) (*routerFlow, int, error) {
 		return nil, http.StatusBadGateway, fmt.Errorf("no healthy backends")
 	}
 	return &routerFlow{pool: rt.pool, backend: b, ckey: ckey, resID: resID}, 0, nil
+}
+
+func (f *routerFlow) activate() bool {
+	if !f.rejoin {
+		return true
+	}
+	gen, ok := f.pool.activateReconnect(f.signedID)
+	if !ok {
+		return false
+	}
+	f.gen = gen
+	f.rejoin = false
+	return true
 }
 
 func (f *routerFlow) bind(signedID string) bool {
@@ -73,6 +91,9 @@ func (f *routerFlow) Close() {
 		return
 	}
 	f.closed = true
+	if f.rejoin {
+		return
+	}
 	f.pool.closeFlow(f.signedID, f.resID, f.gen)
 }
 
@@ -102,6 +123,10 @@ func (rt *router) serveRouterJoin(w http.ResponseWriter, r *http.Request, ns, cl
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		copyHTTPResponse(w, resp)
+		return
+	}
+	if !flow.activate() {
+		http.Error(w, "session expired; remount required", http.StatusGone)
 		return
 	}
 	pumpJoinStream(w, flusher, resp.Body, flow)
@@ -151,6 +176,10 @@ func (rt *router) serveWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer upConn.Close(websocket.StatusNormalClosure, "")
+	if !flow.activate() {
+		http.Error(w, "session expired; remount required", http.StatusGone)
+		return
+	}
 	if flow.resID != 0 && !flow.bind(signedID) {
 		http.Error(w, "half-flow reservation expired", http.StatusRequestTimeout)
 		return

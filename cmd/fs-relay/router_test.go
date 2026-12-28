@@ -452,10 +452,10 @@ func TestRouterPoolReservationExpiryAndJoinAffinity(t *testing.T) {
 	if _, ok := pool.matchFlow("cid.sig"); ok {
 		t.Fatalf("expected expired /raw attach to fail")
 	}
-	// Replacement stream takes a new generation; closing the stale one does not clear it.
-	b, gen2, ok := pool.reconnectFlow("cid.sig")
-	if !ok || b != pool.backends[0] || gen2 == gen1 {
-		t.Fatalf("reconnect while open failed: %v gen=%d ok=%v", b, gen2, ok)
+	// Replacement stream takes ownership only on activateReconnect; closing the stale one does not clear it.
+	gen2 := mustActivateReconnect(t, pool, "cid.sig", pool.backends[0])
+	if gen2 == gen1 {
+		t.Fatalf("expected new generation, got %d", gen2)
 	}
 	pool.closeFlow("cid.sig", 0, gen1)
 	now = now.Add(6 * time.Second)
@@ -464,15 +464,25 @@ func TestRouterPoolReservationExpiryAndJoinAffinity(t *testing.T) {
 	}
 	// Closing active stream starts short grace window; after grace it is purged.
 	pool.closeFlow("cid.sig", 0, gen2)
-	b, gen3, ok := pool.reconnectFlow("cid.sig")
-	if !ok || b != pool.backends[0] {
-		t.Fatalf("reconnect within grace window failed: %v %v", b, ok)
-	}
+	gen3 := mustActivateReconnect(t, pool, "cid.sig", pool.backends[0])
 	pool.closeFlow("cid.sig", 0, gen3)
 	now = now.Add(6 * time.Second)
-	if _, _, ok := pool.reconnectFlow("cid.sig"); ok {
+	if _, exists, _ := pool.lookupReconnect("cid.sig"); exists {
 		t.Fatalf("expected reconnect after grace window to fail")
 	}
+}
+
+func mustActivateReconnect(t *testing.T, pool *routerPool, cid string, want *routerBackend) uint64 {
+	t.Helper()
+	b, exists, healthy := pool.lookupReconnect(cid)
+	if !exists || !healthy || b != want {
+		t.Fatalf("lookupReconnect(%q): b=%v exists=%v healthy=%v", cid, b, exists, healthy)
+	}
+	gen, ok := pool.activateReconnect(cid)
+	if !ok {
+		t.Fatalf("activateReconnect(%q) failed", cid)
+	}
+	return gen
 }
 
 func TestRouterOversizedRawRequestClosesConn(t *testing.T) {
